@@ -14,6 +14,11 @@ license = "AGPL-3.0-or-later"
 repository = "https://github.com/EON-Extensible-Open-Network/eon-prova-engine"
 publish = false
 
+[workspace.dependencies]
+# Property tests: random cases that are reduced to a small one when they fail. MIT OR Apache-2.0. Never
+# part of the product. Without its default features there is no fork, no timeout and no file of old cases.
+proptest = { version = "1.12.0", default-features = false, features = ["std"] }
+
 # Every crate takes these with `[lints] workspace = true`; tools/check.sh refuses one that does not.
 # The types and functions that would break determinism are banned by path in clippy.toml.
 [workspace.lints.rust]

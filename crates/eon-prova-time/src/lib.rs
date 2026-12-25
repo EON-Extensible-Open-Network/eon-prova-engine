@@ -8,6 +8,10 @@
 
 #![no_std]
 
+mod clock;
+
+pub use clock::{Clock, Freq};
+
 use core::fmt;
 
 /// A length of simulated time in picoseconds.

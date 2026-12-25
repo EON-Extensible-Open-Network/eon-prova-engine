@@ -16,4 +16,5 @@ The repository is now a workspace of crates under `crates/`. Its rules moved fro
 file into `tools/check.sh` and `clippy.toml`, and cover every crate;
 `tools/check-the-checks.sh` plants one violation of each kind and demands that it is caught.
 
-- `eon-prova-time`: instants and lengths of time in whole picoseconds.
+- `eon-prova-time`: instants and lengths of time in whole picoseconds, and clocks of any
+  exact frequency whose edges do not drift.
