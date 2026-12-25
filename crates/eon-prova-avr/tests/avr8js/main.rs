@@ -4,9 +4,11 @@
 //! The tests of avr8js 0.21.1, one for each, file for file, under their original names.
 
 #![allow(clippy::panic, reason = "tests, and their helpers")]
+#![allow(clippy::doc_markdown, reason = "the names are those of the original")]
 
 mod cpu;
 mod gpio;
 mod instruction;
 mod interrupt;
 mod support;
+mod timer;

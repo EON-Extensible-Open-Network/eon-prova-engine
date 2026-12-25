@@ -30,6 +30,22 @@ pub fn set_word(avr: &mut Avr, address: usize, value: u16) {
     avr.cpu.data[address..address + 2].copy_from_slice(&value.to_le_bytes());
 }
 
+/// A register without the effects of reading it: `cpu.data[address]`.
+pub fn data(avr: &Avr, address: u16) -> u8 {
+    avr.cpu.data[usize::from(address)]
+}
+
+/// `TestProgramRunner.runToAddress`; a byte address.
+pub fn run_to_address(avr: &mut Avr, address: i64) {
+    for _ in 0..5000 {
+        if i64::from(avr.cpu.pc) * 2 == address {
+            return;
+        }
+        run_instructions(avr, 1);
+    }
+    panic!("the program ran for too long");
+}
+
 /// `TestProgramRunner.runInstructions`.
 pub fn run_instructions(avr: &mut Avr, count: usize) {
     for _ in 0..count {

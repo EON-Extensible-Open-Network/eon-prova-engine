@@ -15,6 +15,7 @@ mod gpio;
 mod hooks;
 mod interrupt;
 mod output;
+mod timer;
 
 pub use cpu::{Cpu, Event, REGISTER_SPACE};
 pub use gpio::{
@@ -23,7 +24,9 @@ pub use gpio::{
 };
 pub use interrupt::{Interrupt, Sticky};
 pub use output::{Output, Signal};
+pub use timer::{CompareConfig, Timer, TimerConfig, TIMER_0, TIMER_1, TIMER_2};
 
+use gpio::MAX_CLOCK_EDGES;
 use hooks::Hooks;
 
 /// A microcontroller: the processor and its peripherals.
@@ -31,6 +34,7 @@ use hooks::Hooks;
 pub struct Avr {
     pub cpu: Cpu,
     pub ports: Ports,
+    pub timers: Vec<Timer>,
     hooks: Hooks,
 }
 
@@ -40,6 +44,7 @@ impl Avr {
         Avr {
             cpu: Cpu::new(flash, ram),
             ports: Ports::default(),
+            timers: Vec::new(),
             hooks: Hooks::new(),
         }
     }
@@ -51,9 +56,19 @@ impl Avr {
         index
     }
 
+    /// The number of the new timer.
+    pub fn add_timer(&mut self, config: TimerConfig) -> u8 {
+        let index = self.timers.len() as u8;
+        let timer = Timer::new(config, index, &mut self.cpu, &mut self.ports);
+        self.timers.push(timer);
+        self.hooks.timer(index, &config);
+        index
+    }
+
     /// Something outside gives a pin a level. The chip sees it when the pin is an input.
     pub fn set_pin(&mut self, port: u8, pin: u8, high: bool) {
         self.ports.set_pin(&mut self.cpu, port, pin, high);
+        self.count_clock_edges();
     }
 
     /// What a pin does now.
@@ -65,6 +80,7 @@ impl Avr {
     pub fn override_pin(&mut self, port_register: u16, pin: u8, mode: PinOverride) {
         self.ports
             .override_pin(&mut self.cpu, port_register, pin, mode);
+        self.count_clock_edges();
     }
 
     /// A reset from outside. Everything scheduled is forgotten.
@@ -75,6 +91,7 @@ impl Avr {
 
     /// What happens between two instructions: an event that is due, then an interrupt.
     pub fn tick(&mut self) {
+        self.count_clock_edges();
         if let Some(event) = self.cpu.take_due_event() {
             self.fire(event);
         }
@@ -94,7 +111,35 @@ impl Avr {
     fn fire(&mut self, event: Event) {
         match event {
             Event::Host(id) => self.cpu.emit(Signal::Host(id)),
+            Event::Timer(i) => {
+                if let Some(timer) = self.timers.get_mut(usize::from(i)) {
+                    timer.step(&mut self.cpu, &mut self.ports);
+                }
+            }
         }
+        self.count_clock_edges();
+    }
+
+    /// Lets the timers count the edges on their clock pins, one after the other. A timer that counts can
+    /// change a pin and so cause the next edge; if they ever did that in a circle, the rest would have to
+    /// wait for the next instruction.
+    #[inline]
+    fn count_clock_edges(&mut self) {
+        if self.ports.has_clock_edges() {
+            self.count_waiting_clock_edges();
+        }
+    }
+
+    fn count_waiting_clock_edges(&mut self) {
+        for _ in 0..MAX_CLOCK_EDGES {
+            let Some(edge) = self.ports.take_clock_edge() else {
+                return;
+            };
+            if let Some(timer) = self.timers.get_mut(usize::from(edge.timer)) {
+                timer.clock_edge(&mut self.cpu, &mut self.ports, edge.rising);
+            }
+        }
+        self.cpu.look_up();
     }
 
     /// Runs until `cycles` is reached, or an output waits to be taken.

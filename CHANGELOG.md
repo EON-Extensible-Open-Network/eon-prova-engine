@@ -19,4 +19,4 @@ file into `tools/check.sh` and `clippy.toml`, and cover every crate;
 - `eon-prova-time`: instants and lengths of time in whole picoseconds, and clocks of any
   exact frequency whose edges do not drift.
 - `eon-prova-avr`: AVR microcontrollers, a port of avr8js 0.21.1. So far the processor,
-  interrupts and I/O ports.
+  interrupts, I/O ports and timers.

@@ -4,9 +4,14 @@
 
 //! I/O ports, external interrupts and pin change interrupts.
 
+use std::collections::VecDeque;
+
 use crate::cpu::Cpu;
 use crate::interrupt::{Interrupt, Sticky};
 use crate::output::Signal;
+
+/// Edges on timer clock pins that wait to be counted. No chip gets near it.
+pub(crate) const MAX_CLOCK_EDGES: usize = 64;
 
 #[derive(Clone, Copy, Debug)]
 pub struct ExternalInterrupt {
@@ -125,6 +130,13 @@ pub enum PinOverride {
     Toggle,
 }
 
+/// An edge on the pin that clocks `timer`.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct ClockEdge {
+    pub timer: u8,
+    pub rising: bool,
+}
+
 #[derive(Clone, Debug)]
 pub struct Port {
     config: PortConfig,
@@ -137,6 +149,8 @@ pub struct Port {
     last_pin: u8,
     /// Bit per pin: its external interrupt is set to "low level".
     level_interrupts: u8,
+    /// Per pin, the timer that counts its edges.
+    clocks: [Option<u8>; 8],
     /// Outputs that only pull down.
     pub open_collector: u8,
 }
@@ -166,6 +180,13 @@ impl Port {
         }
     }
 
+    /// The level a timer gives pin `index`; `None` while the PORT register decides.
+    pub fn timer_level(&self, index: u8) -> Option<bool> {
+        let mask = 1 << (index & 7);
+        let taken = self.override_mask & mask == 0;
+        taken.then_some(self.override_value & mask != 0)
+    }
+
     fn external(&self, number: u8, pin: u8) -> Option<Interrupt> {
         let config = self.config.external_interrupts[usize::from(pin)]?;
         let bit = 1 << config.index;
@@ -188,6 +209,7 @@ impl Port {
 #[derive(Clone, Debug, Default)]
 pub struct Ports {
     list: Vec<Port>,
+    clock_edges: VecDeque<ClockEdge>,
 }
 
 impl Ports {
@@ -201,6 +223,7 @@ impl Ports {
             last_ddr: 0,
             last_pin: 0,
             level_interrupts: 0,
+            clocks: [None; 8],
             open_collector: 0,
         });
         (self.list.len() - 1) as u8
@@ -305,7 +328,9 @@ impl Ports {
         self.update_pin_register(cpu, index, ddr);
     }
 
-    /// PIN shows the own level of outputs and the outside level of inputs. Its changes ask for interrupts.
+    /// PIN shows the own level of outputs and the outside level of inputs. Its changes ask for interrupts
+    /// and clock the timers. avr8js calls the timer from here; when that timer changes a pin of the same
+    /// port, it comes back here before the change is recorded, and so on without an end. Hence the queue.
     fn update_pin_register(&mut self, cpu: &mut Cpu, index: u8, ddr: u8) {
         let port = self.port(index);
         let new = port.pin_value & !ddr | port.last_value & ddr;
@@ -317,6 +342,11 @@ impl Ports {
             changed &= changed - 1;
             let rising = new & 1 << pin != 0;
             self.pin_changed(cpu, index, pin, rising);
+            if let Some(timer) = self.port(index).clocks[usize::from(pin)] {
+                if self.clock_edges.len() < MAX_CLOCK_EDGES {
+                    self.clock_edges.push_back(ClockEdge { timer, rising });
+                }
+            }
         }
     }
 
@@ -420,5 +450,20 @@ impl Ports {
         for interrupt in self.list.iter().filter_map(Port::pin_change) {
             cpu.update_interrupt_enable(interrupt, value);
         }
+    }
+
+    // Timers that count edges
+
+    pub(crate) fn set_clock(&mut self, index: u8, pin: u8, timer: Option<u8>) {
+        self.port(index).clocks[usize::from(pin & 7)] = timer;
+    }
+
+    pub(crate) fn take_clock_edge(&mut self) -> Option<ClockEdge> {
+        self.clock_edges.pop_front()
+    }
+
+    #[inline]
+    pub(crate) fn has_clock_edges(&self) -> bool {
+        !self.clock_edges.is_empty()
     }
 }

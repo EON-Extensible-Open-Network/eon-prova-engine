@@ -26,12 +26,14 @@ const MAX_EVENTS_OF_A_KIND: usize = 64;
 pub enum Event {
     /// Nothing inside the chip: comes back as [`Signal::Host`].
     Host(u32),
+    /// A timer makes a step.
+    Timer(u8),
 }
 
 impl Event {
     /// The same source, whatever the value it carries.
     fn same_kind(self, other: Event) -> bool {
-        core::mem::discriminant(&self) == core::mem::discriminant(&other)
+        std::mem::discriminant(&self) == std::mem::discriminant(&other)
     }
 }
 
@@ -353,6 +355,11 @@ impl Cpu {
         into.clear();
         std::mem::swap(&mut self.outputs, into);
         self.update_wake();
+    }
+
+    /// Makes [`crate::Avr::run`] call [`crate::Avr::tick`] after this instruction.
+    pub(crate) fn look_up(&mut self) {
+        self.wake = 0;
     }
 
     fn update_wake(&mut self) {

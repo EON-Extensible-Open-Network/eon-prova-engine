@@ -7,7 +7,7 @@
 
 use eon_prova_avr::{Avr, PinOverride, PinState, PortConfig, PORT_B, PORT_D};
 
-use crate::support::{bare, port_calls, program, run_instructions, SREG};
+use crate::support::{bare, data, port_calls, program, run_instructions, SREG};
 
 const PINB: u16 = 0x23;
 const DDRB: u16 = 0x24;
@@ -37,10 +37,6 @@ fn with(config: PortConfig) -> (Avr, u8) {
     let mut avr = bare();
     let port = avr.add_port(config);
     (avr, port)
-}
-
-fn data(avr: &Avr, register: u16) -> u8 {
-    avr.cpu.data[usize::from(register)]
 }
 
 /// should invoke the listeners when the port is written to
