@@ -11,3 +11,9 @@ Licence, contribution and security notes, and CI. No functionality yet.
 
 The design of the engine, with what was measured for it, what was rejected and what is
 still at risk: `docs/architecture.md`.
+
+The repository is now a workspace of crates under `crates/`. Its rules moved from the CI
+file into `tools/check.sh` and `clippy.toml`, and cover every crate;
+`tools/check-the-checks.sh` plants one violation of each kind and demands that it is caught.
+
+- `eon-prova-time`: instants and lengths of time in whole picoseconds.

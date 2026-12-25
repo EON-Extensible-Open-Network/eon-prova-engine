@@ -1,9 +1,11 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 # SPDX-FileCopyrightText: 2026 EON contributors
 
-[package]
-name = "eon-prova-engine"
-description = "The EON Prova simulation engine. A library, no GUI dependency."
+[workspace]
+members = ["crates/*"]
+resolver = "2"
+
+[workspace.package]
 # Tag v0.0.0 -> 0.0.0-alpha.
 version = "0.0.0-alpha"
 edition = "2021"
@@ -12,12 +14,12 @@ license = "AGPL-3.0-or-later"
 repository = "https://github.com/EON-Extensible-Open-Network/eon-prova-engine"
 publish = false
 
-[dependencies]
-
-[lints.rust]
+# Every crate takes these with `[lints] workspace = true`; tools/check.sh refuses one that does not.
+# The types and functions that would break determinism are banned by path in clippy.toml.
+[workspace.lints.rust]
 unsafe_code = "forbid"
 
-[lints.clippy]
+[workspace.lints.clippy]
 all = { level = "deny", priority = -1 }
 pedantic = { level = "warn", priority = -1 }
 unwrap_used = "deny"
@@ -29,3 +31,18 @@ must_use_candidate = "allow"
 cast_possible_truncation = "allow"
 cast_precision_loss = "allow"
 cast_sign_loss = "allow"
+
+[package]
+name = "eon-prova-engine"
+description = "The EON Prova simulation engine. A library, no GUI dependency."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+
+[lints]
+workspace = true

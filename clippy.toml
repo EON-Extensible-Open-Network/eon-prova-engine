@@ -1,0 +1,63 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# SPDX-FileCopyrightText: 2026 EON contributors
+#
+# Same input, same output (docs/architecture.md, sections 3.5 and 6).
+
+allow-unwrap-in-tests = true
+allow-expect-in-tests = true
+allow-panic-in-tests = true
+
+disallowed-types = [
+    { path = "std::collections::HashMap", reason = "iteration order changes from run to run: use BTreeMap or a Vec" },
+    { path = "std::collections::HashSet", reason = "iteration order changes from run to run: use BTreeSet or a Vec" },
+    { path = "std::hash::RandomState", reason = "seeded by the system" },
+    { path = "std::time::Instant", reason = "the engine never looks at a clock: time is simulated" },
+    { path = "std::time::SystemTime", reason = "the engine never looks at a clock: time is simulated" },
+    { path = "std::fs::File", reason = "data comes from the caller" },
+    { path = "std::net::TcpStream", reason = "data comes from the caller" },
+    { path = "std::net::UdpSocket", reason = "data comes from the caller" },
+    { path = "std::rc::Rc", reason = "state is plain data that can be cloned and compared" },
+    { path = "std::sync::Arc", reason = "state is plain data that can be cloned and compared" },
+    { path = "std::cell::RefCell", reason = "state is plain data that can be cloned and compared" },
+    { path = "std::sync::Mutex", reason = "the engine has no threads" },
+]
+
+disallowed-methods = [
+    { path = "std::thread::spawn", reason = "the engine has no threads" },
+    { path = "std::thread::scope", reason = "the engine has no threads" },
+    { path = "std::thread::sleep", reason = "the engine never waits" },
+    { path = "std::time::Duration::as_secs_f64", reason = "time is an integer count of picoseconds" },
+
+    # The precision of these differs between platforms and Rust versions: use the `libm` crate.
+    { path = "f64::exp", reason = "use libm::exp" },
+    { path = "f64::exp2", reason = "use libm::exp2" },
+    { path = "f64::exp_m1", reason = "use libm::expm1" },
+    { path = "f64::ln", reason = "use libm::log" },
+    { path = "f64::ln_1p", reason = "use libm::log1p" },
+    { path = "f64::log", reason = "use libm" },
+    { path = "f64::log2", reason = "use libm::log2" },
+    { path = "f64::log10", reason = "use libm::log10" },
+    { path = "f64::powf", reason = "use libm::pow" },
+    { path = "f64::powi", reason = "use libm::pow or multiply" },
+    { path = "f64::cbrt", reason = "use libm::cbrt" },
+    { path = "f64::hypot", reason = "use libm::hypot" },
+    { path = "f64::sin", reason = "use libm::sin" },
+    { path = "f64::cos", reason = "use libm::cos" },
+    { path = "f64::sin_cos", reason = "use libm::sincos" },
+    { path = "f64::tan", reason = "use libm::tan" },
+    { path = "f64::asin", reason = "use libm::asin" },
+    { path = "f64::acos", reason = "use libm::acos" },
+    { path = "f64::atan", reason = "use libm::atan" },
+    { path = "f64::atan2", reason = "use libm::atan2" },
+    { path = "f64::sinh", reason = "use libm::sinh" },
+    { path = "f64::cosh", reason = "use libm::cosh" },
+    { path = "f64::tanh", reason = "use libm::tanh" },
+    { path = "f64::mul_add", reason = "one rounding instead of two: write a * b + c" },
+    { path = "f32::exp", reason = "use f64 and libm" },
+    { path = "f32::ln", reason = "use f64 and libm" },
+    { path = "f32::powf", reason = "use f64 and libm" },
+    { path = "f32::powi", reason = "use f64 and libm" },
+    { path = "f32::sin", reason = "use f64 and libm" },
+    { path = "f32::cos", reason = "use f64 and libm" },
+    { path = "f32::mul_add", reason = "one rounding instead of two: write a * b + c" },
+]
