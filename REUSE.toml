@@ -1,0 +1,10 @@
+version = 1
+SPDX-PackageName = "eon-prova-engine"
+SPDX-PackageSupplier = "EON contributors"
+SPDX-PackageDownloadLocation = "https://github.com/EON-Extensible-Open-Network/eon-prova-engine"
+
+[[annotations]]
+path = ["**"]
+precedence = "aggregate"
+SPDX-FileCopyrightText = "2026 EON contributors"
+SPDX-License-Identifier = "AGPL-3.0-or-later"

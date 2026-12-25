@@ -1,0 +1,29 @@
+# Rust
+/target/
+**/*.rs.bk
+*.pdb
+
+# Signing keys and secrets -- NEVER commit (madde 34)
+*.key
+*.pem
+*.p12
+*.pfx
+*.jks
+/keys/
+.env
+.env.*
+!.env.example
+
+# Editors / OS
+.idea/
+.vscode/*
+!.vscode/extensions.json
+*.swp
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# Local scratch
+/scratch/
+/tmp/
+*.local.*
