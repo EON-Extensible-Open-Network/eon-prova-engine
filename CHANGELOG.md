@@ -8,3 +8,6 @@ SPDX-FileCopyrightText: 2026 EON contributors
 ## Unreleased — repository scaffold
 
 Licence, contribution and security notes, and CI. No functionality yet.
+
+The design of the engine, with what was measured for it, what was rejected and what is
+still at risk: `docs/architecture.md`.
