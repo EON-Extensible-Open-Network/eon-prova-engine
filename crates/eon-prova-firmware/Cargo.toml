@@ -1,0 +1,21 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# SPDX-FileCopyrightText: 2026 EON contributors
+
+[package]
+name = "eon-prova-firmware"
+description = "Reads firmware images: Intel HEX, AVR ELF and raw binaries."
+version = "0.0.0-alpha"
+edition = "2021"
+rust-version = "1.98"
+license = "AGPL-3.0-or-later"
+repository = "https://github.com/EON-Extensible-Open-Network/eon-prova-engine"
+publish = false
+
+[dependencies]
+
+[dev-dependencies]
+# MIT OR Apache-2.0. Feeds the readers arbitrary and damaged files: they are untrusted input.
+proptest = "1"
+
+[lints]
+workspace = true
