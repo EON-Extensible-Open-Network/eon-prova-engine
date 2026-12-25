@@ -1,0 +1,365 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later AND MIT
+// SPDX-FileCopyrightText: 2026 EON contributors
+// SPDX-FileCopyrightText: Uri Shaked and contributors
+
+use crate::decode::{decode, Inst};
+use crate::interrupt::Interrupt;
+use crate::output::{Output, Signal};
+
+/// Registers r0..r31, 64 I/O registers and 160 extended ones. RAM starts behind them.
+pub const REGISTER_SPACE: u16 = 0x100;
+
+pub(crate) const X: u16 = 26;
+pub(crate) const Y: u16 = 28;
+pub(crate) const Z: u16 = 30;
+pub(crate) const RAMPZ: u16 = 0x5b;
+pub(crate) const EIND: u16 = 0x5c;
+pub(crate) const SP: u16 = 0x5d;
+pub(crate) const SREG: u16 = 0x5f;
+
+/// Entries of one kind the event queue will hold. Firmware reaches the limit only by starting, say,
+/// serial bytes much faster than they can leave; what is over it is dropped, so the queue stays small.
+const MAX_EVENTS_OF_A_KIND: usize = 64;
+
+/// What can be scheduled. avr8js has closures here; an enum can be copied and compared.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Event {
+    /// Nothing inside the chip: comes back as [`Signal::Host`].
+    Host(u32),
+}
+
+impl Event {
+    /// The same source, whatever the value it carries.
+    fn same_kind(self, other: Event) -> bool {
+        core::mem::discriminant(&self) == core::mem::discriminant(&other)
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+struct Scheduled {
+    due: u64,
+    event: Event,
+}
+
+#[allow(
+    clippy::large_stack_arrays,
+    reason = "a boxed array of a known size needs no bounds check, and this is its only safe constructor"
+)]
+fn empty_data() -> Box<[u8; 0x1_0000]> {
+    Box::new([0; 0x1_0000])
+}
+
+/// The processor: memory, program counter, cycle count, the event queue and the pending interrupts.
+/// Peripherals work on this; the instructions are in [`crate::Avr`].
+#[derive(Clone)]
+pub struct Cpu {
+    /// Registers, I/O registers and RAM by data address. Bytes behind the RAM are always 0.
+    pub data: Box<[u8; 0x1_0000]>,
+    /// In words, always inside the flash.
+    pub pc: u32,
+    /// Clock cycles since the start. May be set forward, never back.
+    pub cycles: u64,
+    flash: Box<[u16]>,
+    code: Box<[Inst]>,
+    ram_end: u16,
+    pc_22_bits: bool,
+    /// Latest first, so that the next one is at the end. Of equal ones the newest comes first.
+    events: Vec<Scheduled>,
+    /// Bit n: the interrupt with address n is pending. The lowest bit is the next one.
+    pending: u128,
+    interrupts: Box<[Option<Interrupt>; 128]>,
+    /// The cycle at which [`crate::Avr::run`] has to look up from executing instructions.
+    pub(crate) wake: u64,
+    outputs: Vec<Output>,
+}
+
+impl Cpu {
+    /// `flash` in words. It is filled up with erased words to a power of two, as every AVR has.
+    /// `ram` in bytes.
+    pub(crate) fn new(flash: &[u16], ram: u16) -> Cpu {
+        let words = flash.len().clamp(1, 1 << 22).next_power_of_two();
+        let mut cpu = Cpu {
+            data: empty_data(),
+            pc: 0,
+            cycles: 0,
+            flash: vec![0xffff; words].into(),
+            code: vec![decode(0xffff); words].into(),
+            ram_end: (REGISTER_SPACE - 1).saturating_add(ram),
+            pc_22_bits: words > 0x1_0000,
+            events: Vec::with_capacity(16),
+            pending: 0,
+            interrupts: Box::new([None; 128]),
+            wake: u64::MAX,
+            outputs: Vec::new(),
+        };
+        cpu.write_flash(0, flash);
+        cpu.restart();
+        cpu
+    }
+
+    /// What a reset does to the processor itself: PC, SP and pending interrupts. As in avr8js the I/O
+    /// registers keep their values.
+    pub(crate) fn restart(&mut self) {
+        self.set_sp(self.ram_end);
+        self.pc = 0;
+        self.pending = 0;
+        self.update_wake();
+    }
+
+    pub(crate) fn clear_events(&mut self) {
+        self.events.clear();
+        self.update_wake();
+    }
+
+    // Memory
+
+    /// The last address of the RAM.
+    pub fn ram_end(&self) -> u16 {
+        self.ram_end
+    }
+
+    pub fn flash(&self) -> &[u16] {
+        &self.flash
+    }
+
+    /// Whether return addresses take three bytes (more than 128 KB of flash).
+    pub fn pc_22_bits(&self) -> bool {
+        self.pc_22_bits
+    }
+
+    /// Words that would be behind the end of the flash are left out.
+    pub fn write_flash(&mut self, address: usize, words: &[u16]) {
+        let slots = self.flash.iter_mut().zip(self.code.iter_mut());
+        for ((flash, code), &word) in slots.skip(address).zip(words) {
+            *flash = word;
+            *code = decode(word);
+        }
+    }
+
+    /// A byte of the flash; behind its end the bus reads 0.
+    #[inline]
+    pub fn flash_byte(&self, address: u32) -> u8 {
+        let word = self.flash.get(address as usize / 2).copied().unwrap_or(0);
+        word.to_le_bytes()[address as usize & 1]
+    }
+
+    /// A word of the flash; behind its end it reads as erased.
+    #[inline]
+    pub(crate) fn flash_word(&self, address: u32) -> u16 {
+        let word = self.flash.get(address as usize);
+        word.copied().unwrap_or(0xffff)
+    }
+
+    /// The instruction at PC, which is first brought into the flash, wherever a host has set it.
+    #[inline]
+    pub(crate) fn fetch(&mut self) -> Inst {
+        self.pc &= (self.code.len() - 1) as u32;
+        self.code[self.pc as usize]
+    }
+
+    /// To the word after the current one. The program counter wraps at the end of the flash.
+    #[inline]
+    pub(crate) fn advance_pc(&mut self) {
+        self.pc = self.pc.wrapping_add(1) & (self.code.len() - 1) as u32;
+    }
+
+    /// Stores without telling a peripheral, as the stack does. Behind the RAM nothing is stored.
+    #[inline]
+    pub(crate) fn store(&mut self, address: u16, value: u8) {
+        if address <= self.ram_end {
+            self.data[usize::from(address)] = value;
+        }
+    }
+
+    /// Two registers as a little-endian word.
+    #[inline]
+    pub(crate) fn word(&self, address: u16) -> u16 {
+        let a = usize::from(address);
+        u16::from_le_bytes([self.data[a], self.data[a.wrapping_add(1) & 0xffff]])
+    }
+
+    #[inline]
+    pub(crate) fn set_word(&mut self, address: u16, value: u16) {
+        let [low, high] = value.to_le_bytes();
+        self.data[usize::from(address)] = low;
+        self.data[usize::from(address.wrapping_add(1))] = high;
+    }
+
+    pub fn sp(&self) -> u16 {
+        self.word(SP)
+    }
+
+    pub fn set_sp(&mut self, value: u16) {
+        self.set_word(SP, value);
+    }
+
+    pub fn sreg(&self) -> u8 {
+        self.data[usize::from(SREG)]
+    }
+
+    #[inline]
+    pub(crate) fn set_bits(&mut self, register: u16, mask: u8) {
+        self.data[usize::from(register)] |= mask;
+    }
+
+    #[inline]
+    pub(crate) fn clear_bits(&mut self, register: u16, mask: u8) {
+        self.data[usize::from(register)] &= !mask;
+    }
+
+    /// Pushes a return address, low byte first.
+    pub(crate) fn push_pc(&mut self, pc: u32, three_bytes: bool) {
+        let sp = self.sp();
+        let [low, high, extended, _] = pc.to_le_bytes();
+        self.store(sp, low);
+        self.store(sp.wrapping_sub(1), high);
+        if three_bytes {
+            self.store(sp.wrapping_sub(2), extended);
+        }
+        self.set_sp(sp.wrapping_sub(if three_bytes { 3 } else { 2 }));
+    }
+
+    // Interrupts
+
+    /// Starts the handler at `address`.
+    pub fn interrupt(&mut self, address: u8) {
+        self.push_pc(self.pc, self.pc_22_bits);
+        self.clear_bits(SREG, 0x80);
+        self.cycles += 2;
+        self.pc = u32::from(address);
+    }
+
+    /// The interrupt to serve now, if there is one and they are enabled.
+    pub(crate) fn next_interrupt(&self) -> Option<Interrupt> {
+        if self.pending == 0 || self.sreg() & 0x80 == 0 {
+            return None;
+        }
+        self.interrupts[self.pending.trailing_zeros() as usize & 127]
+    }
+
+    pub(crate) fn set_interrupt_flag(&mut self, interrupt: Interrupt) {
+        if interrupt.inverse_flag {
+            self.clear_bits(interrupt.flag_register, interrupt.flag_mask);
+        } else {
+            self.set_bits(interrupt.flag_register, interrupt.flag_mask);
+        }
+        if self.data[usize::from(interrupt.enable_register)] & interrupt.enable_mask != 0 {
+            self.queue_interrupt(interrupt);
+        }
+    }
+
+    /// To be called when the enable register gets the value `register`.
+    pub(crate) fn update_interrupt_enable(&mut self, interrupt: Interrupt, register: u8) {
+        if register & interrupt.enable_mask == 0 {
+            self.clear_interrupt(interrupt, false);
+            return;
+        }
+        let flag = self.data[usize::from(interrupt.flag_register)] & interrupt.flag_mask != 0;
+        if flag != interrupt.inverse_flag {
+            self.queue_interrupt(interrupt);
+        }
+    }
+
+    pub(crate) fn queue_interrupt(&mut self, interrupt: Interrupt) {
+        let address = interrupt.address & 127;
+        self.interrupts[usize::from(address)] = Some(interrupt);
+        self.pending |= 1 << address;
+        self.update_wake();
+    }
+
+    pub(crate) fn clear_interrupt(&mut self, interrupt: Interrupt, clear_flag: bool) {
+        if clear_flag {
+            self.clear_bits(interrupt.flag_register, interrupt.flag_mask);
+        }
+        self.pending &= !(1 << (interrupt.address & 127));
+        self.update_wake();
+    }
+
+    /// Flags are cleared by writing a one to them.
+    pub(crate) fn clear_interrupt_by_flag(&mut self, interrupt: Interrupt, register: u8) {
+        if register & interrupt.flag_mask != 0 {
+            self.clear_interrupt(interrupt, true);
+        }
+    }
+
+    // Events
+
+    /// Schedules `event` after `cycles`, but not before the next one.
+    pub fn add_event(&mut self, event: Event, cycles: u64) {
+        let same = |e: &&Scheduled| e.event.same_kind(event);
+        if self.events.len() >= MAX_EVENTS_OF_A_KIND
+            && self.events.iter().filter(same).count() >= MAX_EVENTS_OF_A_KIND
+        {
+            return;
+        }
+        let due = self.cycles.saturating_add(cycles.max(1));
+        let earlier = self.events.iter().rev().take_while(|e| e.due < due);
+        let position = self.events.len() - earlier.count();
+        self.events.insert(position, Scheduled { due, event });
+        self.update_wake();
+    }
+
+    /// Moves an event. False if it is not scheduled.
+    pub fn update_event(&mut self, event: Event, cycles: u64) -> bool {
+        let found = self.clear_event(event);
+        if found {
+            self.add_event(event, cycles);
+        }
+        found
+    }
+
+    /// Takes back the next event that equals `event`. False if there is none.
+    pub fn clear_event(&mut self, event: Event) -> bool {
+        let Some(position) = self.events.iter().rposition(|e| e.event == event) else {
+            return false;
+        };
+        self.events.remove(position);
+        self.update_wake();
+        true
+    }
+
+    pub(crate) fn take_due_event(&mut self) -> Option<Event> {
+        let next = self.events.last()?;
+        if next.due > self.cycles {
+            return None;
+        }
+        let event = self.events.pop().map(|e| e.event);
+        self.update_wake();
+        event
+    }
+
+    /// Entries in the event queue. Bounded, whatever the firmware does.
+    pub fn events(&self) -> usize {
+        self.events.len()
+    }
+
+    // Outputs
+
+    pub(crate) fn emit(&mut self, signal: Signal) {
+        self.outputs.push(Output {
+            at: self.cycles,
+            signal,
+        });
+        self.wake = 0;
+    }
+
+    /// What the chip has told the world since [`Cpu::take_outputs`], oldest first.
+    pub fn outputs(&self) -> &[Output] {
+        &self.outputs
+    }
+
+    /// Hands over the outputs and forgets them. `into` is emptied first and can be used again and again.
+    pub fn take_outputs(&mut self, into: &mut Vec<Output>) {
+        into.clear();
+        std::mem::swap(&mut self.outputs, into);
+        self.update_wake();
+    }
+
+    fn update_wake(&mut self) {
+        self.wake = if self.pending != 0 || !self.outputs.is_empty() {
+            0
+        } else {
+            self.events.last().map_or(u64::MAX, |e| e.due)
+        };
+    }
+}

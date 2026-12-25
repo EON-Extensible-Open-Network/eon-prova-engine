@@ -1,0 +1,20 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# SPDX-FileCopyrightText: 2026 EON contributors
+
+[package]
+name = "eon-prova-avr"
+description = "8-bit AVR microcontrollers, cycle by cycle. A port of wokwi/avr8js 0.21.1."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license = "AGPL-3.0-or-later AND MIT"
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+
+[dev-dependencies]
+eon-prova-avrasm = { path = "../eon-prova-avrasm" }
+
+[lints]
+workspace = true

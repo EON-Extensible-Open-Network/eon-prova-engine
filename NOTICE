@@ -5,6 +5,12 @@ This product is licensed under AGPL-3.0-or-later (see LICENSE).
 
 Third-party components:
 
+crates/eon-prova-avr is a Rust port of wokwi/avr8js 0.21.1 (src/cpu and
+src/peripherals, with their tests). It is under the MIT licence below:
+
+Copyright (c) 2019-2025 Uri Shaked
+Copyright (c) Uri Shaked and contributors
+
 crates/eon-prova-avrasm is a Rust port of the assembler of wokwi/avr8js
 (src/utils/assembler.ts and assembler.spec.ts), which is based on code from
 tadpol/Avrian-Jump. It is under the MIT licence:

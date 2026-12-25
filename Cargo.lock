@@ -102,6 +102,13 @@ dependencies = [
 ]
 
 [[package]]
+name = "eon-prova-avr"
+version = "0.0.0-alpha"
+dependencies = [
+ "eon-prova-avrasm",
+]
+
+[[package]]
 name = "eon-prova-avrasm"
 version = "0.0.0-alpha"
 
