@@ -66,8 +66,11 @@ export class Machine {
     this.cpu = cpu;
     this.dataLen = cpu.data.length;
 
-    // The order of construction is part of the definition: where two peripherals
-    // hook one address, the later one wins.
+    // Only PCIFR is hooked by more than one peripheral (the three ports), and its
+    // handler serves all of them, so this order decides no register's behaviour
+    // (selfcheck.mjs proves it). It does decide one thing: the PORT listeners are
+    // added here, before any timer listens for its external clock, so a pin change
+    // is logged before whatever it causes.
     const clock = new avr8js.AVRClock(cpu, CLOCK_HZ, avr8js.clockConfig);
     this.clock = clock;
     this.ports = [];

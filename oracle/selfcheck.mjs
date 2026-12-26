@@ -145,6 +145,34 @@ test('the patched variant differs from the published one only in its patches', (
   }
 });
 
+test('no register depends on the order the peripherals are made in', () => {
+  const a = loadVariant('original').avr8js;
+  const cpu = new a.CPU(new Uint16Array(64), 0x800);
+  const clock = new a.AVRClock(cpu, 16e6, a.clockConfig);
+  const owners = new Map();
+  const make = (name, construct) => {
+    const before = { read: { ...cpu.readHooks }, write: { ...cpu.writeHooks } };
+    construct();
+    for (const kind of ['read', 'write']) {
+      for (const [address, hook] of Object.entries(cpu[`${kind}Hooks`])) {
+        if (before[kind][address] === hook) continue;
+        const key = `${kind} 0x${Number(address).toString(16)}`;
+        owners.set(key, [...(owners.get(key) ?? []), name]);
+      }
+    }
+  };
+  for (const p of ['B', 'C', 'D']) make(`port${p}`, () => new a.AVRIOPort(cpu, a[`port${p}Config`]));
+  for (const n of [0, 1, 2]) make(`timer${n}`, () => new a.AVRTimer(cpu, a[`timer${n}Config`]));
+  make('usart', () => new a.AVRUSART(cpu, a.usart0Config, 16e6));
+  make('spi', () => new a.AVRSPI(cpu, a.spiConfig, 16e6));
+  make('twi', () => new a.AVRTWI(cpu, a.twiConfig, 16e6));
+  make('adc', () => new a.AVRADC(cpu, a.adcConfig));
+  make('eeprom', () => new a.AVREEPROM(cpu, new a.EEPROMMemoryBackend(1024), a.eepromConfig));
+  make('watchdog', () => new a.AVRWatchdog(cpu, a.watchdogConfig, clock));
+  const shared = [...owners].filter(([, names]) => names.length > 1);
+  assert.deepEqual(shared, [['write 0x3b', ['portB', 'portC', 'portD']]]);
+});
+
 test('a patch that does not fit is refused', () => {
   const [patch] = patchList();
   const [file] = parsePatch(patch.text);
