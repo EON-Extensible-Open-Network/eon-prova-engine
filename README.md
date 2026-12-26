@@ -10,7 +10,14 @@ with no window, meant to be used alike by the application, the command line and,
 to WebAssembly, a browser. How it is put together:
 [docs/architecture.md](docs/architecture.md).
 
-**Status: pre-alpha: nothing works yet.** The crate is empty.
+**Status: pre-alpha.** It runs compiled Arduino Uno programs: digital pins, timers, PWM, the
+serial port, and two boards joined by wires or logic gates. On 26 Arduino programs the
+emulated chip behaves as avr8js does (`oracle/`); that is a comparison with another
+simulator, not with a real board.
+
+**Not simulated yet:** voltages and currents (an LED, a resistor, a capacitor), and devices
+on the ADC, SPI and I2C: the ADC reads 0 V and nothing answers on the two buses. There is no
+release and the interface of the library still changes.
 
 ## The four repositories
 
