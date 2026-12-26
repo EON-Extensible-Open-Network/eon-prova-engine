@@ -219,6 +219,55 @@ fn circuit(random: &mut Random) -> Circuit {
     circuit
 }
 
+/// Resistors, LEDs, breadboards and parts that nobody knows, between the pins of the boards. A stream of
+/// its own, so that the circuit under them is the same as without them.
+fn with_parts(random: &mut Random, circuit: &mut Circuit) {
+    let boards: Vec<String> = circuit
+        .parts
+        .iter()
+        .filter(|p| p.kind == "arduino-uno-r3")
+        .map(|p| p.id.clone())
+        .collect();
+    let mut ends = Vec::new();
+    for name in ["x", "y", "z", "w"]
+        .into_iter()
+        .take(1 + random.below(4) as usize)
+    {
+        let (kind, pins): (&str, &[&str]) = match random.below(5) {
+            0 | 1 => ("resistor", &["1", "2"]),
+            2 => ("led", &["A", "C"]),
+            3 => ("breadboard-half", &["1a", "1e", "1f", "tp.1", "bn.25"]),
+            _ => ("unsupported", &["p", "q"]),
+        };
+        let mut part = PartSpec::new(name, kind);
+        if kind == "resistor" && random.one_in(2) {
+            let ohms = match random.below(8) {
+                0 => number(random),
+                1 => 1e-3,
+                2 => 1e12,
+                _ => f64::from(1 + random.word()),
+            };
+            part = part.with("ohms", ohms);
+        }
+        if kind == "led" && random.one_in(3) {
+            part = part.with("color", random.pick(&["red", "blue", "purple", "white"]));
+        }
+        circuit.parts.push(part);
+        ends.extend(pins.iter().map(|pin| PinRef::new(name, pin)));
+    }
+    for _ in 0..=random.below(8) {
+        let pin = |random: &mut Random| {
+            if boards.is_empty() || random.one_in(2) {
+                return ends[random.below(ends.len() as u64) as usize].clone();
+            }
+            let board = &boards[random.below(boards.len() as u64) as usize];
+            PinRef::new(board, random.pick(&BOARD_PINS))
+        };
+        let wire = (pin(random), pin(random));
+        circuit.connections.push(wire);
+    }
+}
+
 /// Simulated time for a seed. Short, so that many seeds run; long enough for bytes at a high rate.
 const END: SimTime = SimTime::ZERO.after(Span::from_us(300));
 
@@ -295,9 +344,12 @@ fn run(seed: u64, simulation: &mut Simulation, slices: bool) -> Outcome {
 }
 
 /// Why a circuit was refused, or that it ran.
-fn case(seed: u64) -> &'static str {
+fn case(seed: u64, parts: bool) -> &'static str {
     let mut random = Random(seed);
-    let circuit = circuit(&mut random);
+    let mut circuit = circuit(&mut random);
+    if parts {
+        with_parts(&mut Random(seed ^ 0xe1e), &mut circuit);
+    }
     let options = Options {
         limits: Limits {
             planned_changes: 1_000,
@@ -323,6 +375,8 @@ fn case(seed: u64) -> &'static str {
                 LoadError::Circuit(KernelError::Supplies(..)) => "supplies",
                 LoadError::Circuit(KernelError::SamePart(_)) => "same part",
                 LoadError::Circuit(KernelError::SupplyNotFixed(_)) => "supply not fixed",
+                LoadError::Circuit(KernelError::Element { .. }) => "element",
+                LoadError::Circuit(KernelError::SourceLoop { .. }) => "source loop",
                 LoadError::Circuit(other) => panic!("{other:?}"),
             };
         }
@@ -348,12 +402,21 @@ fn setting(name: &str) -> Option<u64> {
 
 #[test]
 fn nothing_breaks_the_engine() {
+    seeds(false);
+}
+
+#[test]
+fn nothing_breaks_the_engine_with_parts_between_the_pins() {
+    seeds(true);
+}
+
+fn seeds(parts: bool) {
     let from = setting("EON_PROVA_HOSTILE_FROM").unwrap_or(0);
     let count = setting("EON_PROVA_HOSTILE").unwrap_or(1_500);
     let mut ends: BTreeMap<&str, u64> = BTreeMap::new();
     let mut failed = Vec::new();
     for seed in from..from + count {
-        match catch_unwind(AssertUnwindSafe(|| case(seed))) {
+        match catch_unwind(AssertUnwindSafe(|| case(seed, parts))) {
             Ok(end) => *ends.entry(end).or_default() += 1,
             Err(_) => failed.push(seed),
         }
