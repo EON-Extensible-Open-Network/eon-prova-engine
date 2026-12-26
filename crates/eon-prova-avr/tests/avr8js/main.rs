@@ -18,3 +18,4 @@ mod support;
 mod timer;
 mod twi;
 mod usart;
+mod watchdog;
