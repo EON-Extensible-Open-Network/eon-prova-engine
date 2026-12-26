@@ -60,9 +60,18 @@ export function loadFirmware(hexPath, chipName) {
   };
 }
 
+// The hand-written program of ../tiny, which needs no toolchain.
+export function tinyProgram() {
+  const dir = path.join(ORACLE, 'tiny');
+  const spec = JSON.parse(fs.readFileSync(path.join(dir, 'stimulus.json'), 'utf8'));
+  return { name: 'tiny', set: 'tiny', dir, spec, board: 'uno', hex: path.join(dir, 'tiny.hex') };
+}
+
+export const hexOf = (program) => program.hex ?? path.join(BUILD, `${program.name}.hex`);
+
 export function loadProgram(program) {
   const { chip } = BOARDS[program.board];
-  const hex = path.join(BUILD, `${program.name}.hex`);
+  const hex = hexOf(program);
   if (!fs.existsSync(hex)) throw new Error(`${hex} is missing: run node build.mjs first`);
   return {
     name: program.name,

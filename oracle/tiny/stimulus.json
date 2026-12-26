@@ -1,0 +1,1 @@
+{ "cycles": 100, "events": [ { "at": 30, "pin": "D2", "level": 1 }, { "at": 60, "pin": "D2", "level": 0 }, { "at": 70, "rx": [65] } ] }
