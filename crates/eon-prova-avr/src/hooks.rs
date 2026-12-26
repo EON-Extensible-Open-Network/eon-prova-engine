@@ -5,8 +5,15 @@
 //! What reading and writing registers sets off. avr8js keeps a closure per address; this is a table with
 //! an enum per address. As there, the last peripheral that asks for an address gets it.
 
+use crate::adc::AdcConfig;
+use crate::eeprom::EepromConfig;
 use crate::gpio::PortConfig;
+use crate::spi::{SpiConfig, SpiRegister};
 use crate::timer::{TimerConfig, TimerRegister};
+use crate::tiny_timer::{SharedHooks, TinyTimerConfig, TinyTimerRegister};
+use crate::twi::TwiConfig;
+use crate::usart::{UsartConfig, UsartRegister};
+use crate::usi::{UsiRegister, USICR, USIDR, USISR};
 use crate::Avr;
 
 /// I/O registers are below this address on every chip.
@@ -25,12 +32,23 @@ pub(crate) enum WriteHook {
     PinChangeFlags,
     PinChangeMask,
     Timer(u8, TimerRegister),
+    TinyTimer(TinyTimerRegister),
+    Usart(u8, UsartRegister),
+    Spi(u8, SpiRegister),
+    Twi(u8),
+    Usi(UsiRegister),
+    Adc,
+    Eeprom,
+    Clock,
+    Watchdog,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum ReadHook {
     None,
     TimerCounter(u8),
+    TinyTimerCounter,
+    UsartData(u8),
 }
 
 #[derive(Clone)]
@@ -48,7 +66,15 @@ impl Hooks {
     }
 
     /// Address 0 stands for a register the chip does not have.
-    pub fn on_write(&mut self, address: u16, hook: WriteHook) {
+    pub fn clock(&mut self, clkpr: u16) {
+        self.on_write(clkpr, WriteHook::Clock);
+    }
+
+    pub fn watchdog(&mut self, wdtcsr: u16) {
+        self.on_write(wdtcsr, WriteHook::Watchdog);
+    }
+
+    fn on_write(&mut self, address: u16, hook: WriteHook) {
         if address != 0 {
             if let Some(slot) = self.write.get_mut(usize::from(address)) {
                 *slot = hook;
@@ -100,6 +126,66 @@ impl Hooks {
         on_write(config.tifr, TimerRegister::Flags);
         on_write(config.timsk, TimerRegister::Mask);
     }
+
+    /// Returns what the registers it shares with another timer did before.
+    pub fn tiny_timer(&mut self, config: &TinyTimerConfig) -> SharedHooks {
+        self.on_read(config.tcnt1, ReadHook::TinyTimerCounter);
+        let mut replace = |address, register| {
+            let slot = self.write.get(usize::from(address)).copied();
+            self.on_write(address, WriteHook::TinyTimer(register));
+            // A second timer of this kind replaces the first one.
+            slot.filter(|hook| !matches!(hook, WriteHook::TinyTimer(_)))
+                .unwrap_or(WriteHook::None)
+        };
+        replace(config.tccr1, TinyTimerRegister::Control);
+        replace(config.tcnt1, TinyTimerRegister::Counter);
+        replace(config.ocr1a, TinyTimerRegister::CompareA);
+        replace(config.ocr1b, TinyTimerRegister::CompareB);
+        replace(config.ocr1c, TinyTimerRegister::CompareC);
+        SharedHooks {
+            general: replace(config.gtccr, TinyTimerRegister::General),
+            flags: replace(config.tifr, TinyTimerRegister::Flags),
+            mask: replace(config.timsk, TinyTimerRegister::Mask),
+        }
+    }
+
+    pub fn usart(&mut self, index: u8, config: &UsartConfig) {
+        self.on_read(config.udr, ReadHook::UsartData(index));
+        for (address, register) in [
+            (config.ucsra, UsartRegister::ControlA),
+            (config.ucsrb, UsartRegister::ControlB),
+            (config.ucsrc, UsartRegister::ControlC),
+            (config.udr, UsartRegister::Data),
+            (config.ubrrh, UsartRegister::Baud),
+            (config.ubrrl, UsartRegister::Baud),
+        ] {
+            self.on_write(address, WriteHook::Usart(index, register));
+        }
+    }
+
+    pub fn spi(&mut self, index: u8, config: SpiConfig) {
+        self.on_write(config.spdr, WriteHook::Spi(index, SpiRegister::Data));
+        self.on_write(config.spcr, WriteHook::Spi(index, SpiRegister::Control));
+        self.on_write(config.spsr, WriteHook::Spi(index, SpiRegister::Status));
+    }
+
+    pub fn twi(&mut self, index: u8, config: &TwiConfig) {
+        self.on_write(config.twcr, WriteHook::Twi(index));
+    }
+
+    pub fn usi(&mut self) {
+        self.on_write(USIDR, WriteHook::Usi(UsiRegister::Data));
+        self.on_write(USISR, WriteHook::Usi(UsiRegister::Status));
+        self.on_write(USICR, WriteHook::Usi(UsiRegister::Control));
+    }
+
+    pub fn adc(&mut self, config: &AdcConfig) {
+        self.on_write(config.adcsra, WriteHook::Adc);
+    }
+
+    pub fn eeprom(&mut self, config: &EepromConfig) {
+        self.on_write(config.eecr, WriteHook::Eeprom);
+    }
 }
 
 impl Avr {
@@ -113,12 +199,21 @@ impl Avr {
     }
 
     fn read_hook(&mut self, hook: ReadHook, address: u16) -> u8 {
-        let Avr {
-            cpu, ports, timers, ..
-        } = self;
+        let Avr { cpu, ports, .. } = self;
         let value = match hook {
+            ReadHook::TimerCounter(i) => match self.timers.get_mut(usize::from(i)) {
+                Some(timer) => timer.read_tcnt(cpu, ports),
+                None => 0,
+            },
+            ReadHook::TinyTimerCounter => match &mut self.tiny_timer {
+                Some(timer) => timer.read_tcnt(cpu, ports),
+                None => 0,
+            },
+            ReadHook::UsartData(i) => match self.usarts.get_mut(usize::from(i)) {
+                Some(usart) => usart.read_data(cpu),
+                None => 0,
+            },
             ReadHook::None => cpu.data[usize::from(address)],
-            ReadHook::TimerCounter(i) => timers[usize::from(i)].read_tcnt(cpu, ports),
         };
         self.count_clock_edges();
         value
@@ -143,9 +238,7 @@ impl Avr {
     }
 
     fn write_hook(&mut self, hook: WriteHook, address: u16, value: u8, mask: u8) {
-        let Avr {
-            cpu, ports, timers, ..
-        } = self;
+        let Avr { cpu, ports, .. } = self;
         match hook {
             WriteHook::None => cpu.store(address, value),
             WriteHook::PortDdr(port) => ports.write_ddr(cpu, port, value),
@@ -156,9 +249,76 @@ impl Avr {
             WriteHook::InterruptFlags => ports.write_interrupt_flags(cpu, value),
             WriteHook::PinChangeFlags => ports.write_pin_change_flags(cpu, value),
             WriteHook::PinChangeMask => ports.write_pin_change_mask(cpu, address, value),
-            WriteHook::Timer(timer, register) => {
-                timers[usize::from(timer)].write(cpu, ports, (register, address), value);
+            WriteHook::Timer(i, register) => {
+                if let Some(timer) = self.timers.get_mut(usize::from(i)) {
+                    timer.write(cpu, ports, (register, address), value);
+                }
+            }
+            WriteHook::TinyTimer(register) => {
+                self.write_tiny_timer(register, address, value, mask);
+            }
+            WriteHook::Usart(i, register) => {
+                if let Some(usart) = self.usarts.get_mut(usize::from(i)) {
+                    usart.write(cpu, (register, address), value);
+                }
+            }
+            WriteHook::Spi(i, register) => {
+                if let Some(spi) = self.spis.get_mut(usize::from(i)) {
+                    spi.write(cpu, (register, address), value);
+                }
+            }
+            WriteHook::Twi(i) => {
+                if let Some(twi) = self.twis.get_mut(usize::from(i)) {
+                    twi.write(cpu, value);
+                }
+            }
+            WriteHook::Usi(register) => {
+                if let Some(usi) = self.usi {
+                    usi.write(cpu, ports, register, value);
+                }
+            }
+            WriteHook::Adc => {
+                if let Some(adc) = &mut self.adc {
+                    adc.write(cpu, value);
+                }
+            }
+            WriteHook::Eeprom => {
+                if let Some(eeprom) = &mut self.eeprom {
+                    eeprom.write(cpu, value);
+                }
+            }
+            WriteHook::Clock => self.clock.write(cpu, address, value),
+            WriteHook::Watchdog => {
+                if let Some(watchdog) = &mut self.watchdog {
+                    watchdog.write(cpu, &self.clock, value);
+                }
             }
         }
+    }
+
+    /// Three registers belong to timer 0 as well; what it does with them comes in between.
+    fn write_tiny_timer(&mut self, register: TinyTimerRegister, address: u16, value: u8, mask: u8) {
+        let Some(mut timer) = self.tiny_timer.take() else {
+            return;
+        };
+        let shared = timer.shared;
+        match register {
+            TinyTimerRegister::General => {
+                let value = timer.strobe(&mut self.cpu, &mut self.ports, value);
+                self.write_hook(shared.general, address, value, mask);
+                timer.update_pins(&mut self.cpu, &mut self.ports);
+            }
+            TinyTimerRegister::Flags => {
+                self.write_hook(shared.flags, address, value, mask);
+                timer.clear_flags(&mut self.cpu, value);
+            }
+            TinyTimerRegister::Mask => {
+                self.write_hook(shared.mask, address, value, mask);
+                timer.enable_interrupts(&mut self.cpu, value);
+                self.cpu.store(address, value);
+            }
+            _ => timer.write(&mut self.cpu, &mut self.ports, (register, address), value),
+        }
+        self.tiny_timer = Some(timer);
     }
 }

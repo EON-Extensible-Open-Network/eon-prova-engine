@@ -9,6 +9,7 @@ use std::collections::VecDeque;
 use crate::cpu::Cpu;
 use crate::interrupt::{Interrupt, Sticky};
 use crate::output::Signal;
+use crate::usi::Usi;
 
 /// Edges on timer clock pins that wait to be counted. No chip gets near it.
 pub(crate) const MAX_CLOCK_EDGES: usize = 64;
@@ -210,6 +211,7 @@ impl Port {
 pub struct Ports {
     list: Vec<Port>,
     clock_edges: VecDeque<ClockEdge>,
+    usi: Option<Usi>,
 }
 
 impl Ports {
@@ -227,6 +229,15 @@ impl Ports {
             open_collector: 0,
         });
         (self.list.len() - 1) as u8
+    }
+
+    /// How many there are.
+    pub fn len(&self) -> usize {
+        self.list.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.list.is_empty()
     }
 
     /// The port that was added as number `index`.
@@ -324,6 +335,9 @@ impl Ports {
                 old,
                 ddr,
             });
+            if let Some(usi) = self.usi.filter(|usi| usi.port == index) {
+                usi.port_changed(cpu, value);
+            }
         }
         self.update_pin_register(cpu, index, ddr);
     }
@@ -452,7 +466,17 @@ impl Ports {
         }
     }
 
-    // Timers that count edges
+    // Other peripherals
+
+    pub(crate) fn set_open_collector(&mut self, index: u8, mask: u8) {
+        if let Some(port) = self.list.get_mut(usize::from(index)) {
+            port.open_collector = mask;
+        }
+    }
+
+    pub(crate) fn connect_usi(&mut self, usi: Usi) {
+        self.usi = Some(usi);
+    }
 
     pub(crate) fn set_clock(&mut self, index: u8, pin: u8, timer: Option<u8>) {
         self.port(index).clocks[usize::from(pin & 7)] = timer;

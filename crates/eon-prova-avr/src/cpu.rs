@@ -28,6 +28,29 @@ pub enum Event {
     Host(u32),
     /// A timer makes a step.
     Timer(u8),
+    /// The timer 1 of an `ATtiny85` makes a step.
+    TinyTimer,
+    /// A byte has left.
+    UsartSent(u8),
+    /// A byte has come in.
+    UsartReceived { usart: u8, value: u8 },
+    /// A transfer is over and has brought in `value`.
+    SpiDone { spi: u8, value: u8 },
+    /// What a write to TWCR has asked for begins, with TWCR, the status and TWDR as they were then.
+    Twi {
+        twi: u8,
+        control: u8,
+        status: u8,
+        data: u8,
+    },
+    /// A conversion is over and has given this.
+    AdcDone(u16),
+    /// The EEPROM can no longer be written.
+    EepromDisarm,
+    /// The EEPROM has been written.
+    EepromReady,
+    /// The watchdog looks whether its time is over.
+    Watchdog,
 }
 
 impl Event {
@@ -105,11 +128,6 @@ impl Cpu {
         self.set_sp(self.ram_end);
         self.pc = 0;
         self.pending = 0;
-        self.update_wake();
-    }
-
-    pub(crate) fn clear_events(&mut self) {
-        self.events.clear();
         self.update_wake();
     }
 
@@ -318,6 +336,12 @@ impl Cpu {
         self.events.remove(position);
         self.update_wake();
         true
+    }
+
+    /// Puts `new` in the place of the next event that equals `old`. False if there is none.
+    pub(crate) fn replace_event(&mut self, old: Event, new: Event) -> bool {
+        let found = self.events.iter_mut().rev().find(|e| e.event == old);
+        found.map(|e| e.event = new).is_some()
     }
 
     pub(crate) fn take_due_event(&mut self) -> Option<Event> {

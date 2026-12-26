@@ -429,7 +429,12 @@ impl Avr {
                 let flags = znvs(result, false) | u8::from(result != 0) | half;
                 self.set_flags(0xc0, flags);
             }
-            Op::Nop | Op::Sleep | Op::Spm | Op::Unknown | Op::Wdr => {}
+            Op::Wdr => {
+                if let Some(watchdog) = &mut self.watchdog {
+                    watchdog.restart(&self.cpu, &self.clock);
+                }
+            }
+            Op::Nop | Op::Sleep | Op::Spm | Op::Unknown => {}
             Op::Or => self.logic(a, self.reg(a) | self.reg16(b)),
             Op::Ori => self.logic(a, self.reg(a) | i32::from(b)),
             Op::Out => {

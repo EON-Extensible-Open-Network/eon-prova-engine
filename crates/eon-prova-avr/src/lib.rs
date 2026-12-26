@@ -8,23 +8,42 @@
 //! copied at any moment. Firmware is untrusted input: whatever the flash holds, nothing panics, loops
 //! for ever or grows without a limit.
 
+mod adc;
+mod chips;
+mod clock;
 mod cpu;
 mod decode;
+mod eeprom;
 mod execute;
 mod gpio;
 mod hooks;
 mod interrupt;
 mod output;
+mod spi;
 mod timer;
+mod tiny_timer;
+mod twi;
+mod usart;
+mod usi;
+mod watchdog;
 
+pub use adc::{Adc, AdcConfig, AdcInput, AdcReference, ADC};
+pub use clock::{Clock, ClockConfig, CLOCK};
 pub use cpu::{Cpu, Event, REGISTER_SPACE};
+pub use eeprom::{Eeprom, EepromConfig, EEPROM};
 pub use gpio::{
     ExternalInterrupt, PinChangeInterrupt, PinOverride, PinState, Port, PortConfig, Ports, PORT_A,
     PORT_B, PORT_C, PORT_D, PORT_E, PORT_F, PORT_G, PORT_H, PORT_J, PORT_K, PORT_L,
 };
 pub use interrupt::{Interrupt, Sticky};
 pub use output::{Output, Signal};
+pub use spi::{Spi, SpiConfig, SPI};
 pub use timer::{CompareConfig, Timer, TimerConfig, TIMER_0, TIMER_1, TIMER_2};
+pub use tiny_timer::{TinyTimer, TinyTimerConfig, TINY_TIMER_1};
+pub use twi::{Twi, TwiAction, TwiConfig, TWI};
+pub use usart::{Usart, UsartConfig, USART_0};
+pub use usi::Usi;
+pub use watchdog::{Watchdog, WatchdogConfig, WATCHDOG};
 
 use gpio::MAX_CLOCK_EDGES;
 use hooks::Hooks;
@@ -35,8 +54,22 @@ pub struct Avr {
     pub cpu: Cpu,
     pub ports: Ports,
     pub timers: Vec<Timer>,
+    pub tiny_timer: Option<TinyTimer>,
+    pub usarts: Vec<Usart>,
+    pub spis: Vec<Spi>,
+    pub twis: Vec<Twi>,
+    pub usi: Option<Usi>,
+    pub adc: Option<Adc>,
+    pub eeprom: Option<Eeprom>,
+    pub clock: Clock,
+    pub watchdog: Option<Watchdog>,
     hooks: Hooks,
+    /// [`Avr::run`] has stopped between the events and the interrupt, for an answer from outside.
+    interrupted: bool,
 }
+
+/// The frequency of a chip whose clock nobody has set.
+const DEFAULT_HZ: u32 = 16_000_000;
 
 impl Avr {
     /// A processor without peripherals. `flash` in words, `ram` in bytes.
@@ -45,7 +78,17 @@ impl Avr {
             cpu: Cpu::new(flash, ram),
             ports: Ports::default(),
             timers: Vec::new(),
+            tiny_timer: None,
+            usarts: Vec::new(),
+            spis: Vec::new(),
+            twis: Vec::new(),
+            usi: None,
+            adc: None,
+            eeprom: None,
+            clock: Clock::new(DEFAULT_HZ),
+            watchdog: None,
             hooks: Hooks::new(),
+            interrupted: false,
         }
     }
 
@@ -63,6 +106,70 @@ impl Avr {
         self.timers.push(timer);
         self.hooks.timer(index, &config);
         index
+    }
+
+    /// The timer 1 of an `ATtiny85`, after the timer it shares registers with.
+    pub fn add_tiny_timer(&mut self, config: TinyTimerConfig) {
+        let shared = self.hooks.tiny_timer(&config);
+        self.tiny_timer = Some(TinyTimer::new(config, shared));
+    }
+
+    /// The number of the new serial port.
+    pub fn add_usart(&mut self, config: UsartConfig) -> u8 {
+        let index = self.usarts.len() as u8;
+        self.usarts.push(Usart::new(config, index, &mut self.cpu));
+        self.hooks.usart(index, &config);
+        index
+    }
+
+    /// The number of the new SPI.
+    pub fn add_spi(&mut self, config: SpiConfig) -> u8 {
+        let index = self.spis.len() as u8;
+        self.spis.push(Spi::new(config, index));
+        self.hooks.spi(index, config);
+        index
+    }
+
+    /// The number of the new two-wire interface.
+    pub fn add_twi(&mut self, config: TwiConfig) -> u8 {
+        let index = self.twis.len() as u8;
+        self.twis.push(Twi::new(config, index, &mut self.cpu));
+        self.hooks.twi(index, &config);
+        index
+    }
+
+    /// The universal serial interface, on two pins of a port.
+    pub fn add_usi(&mut self, port: u8, data_pin: u8, clock_pin: u8) {
+        let usi = Usi {
+            port,
+            data: 1 << (data_pin & 7),
+            clock: 1 << (clock_pin & 7),
+        };
+        self.usi = Some(usi);
+        self.ports.connect_usi(usi);
+        self.hooks.usi();
+    }
+
+    pub fn add_adc(&mut self, config: AdcConfig) {
+        self.adc = Some(Adc::new(config));
+        self.hooks.adc(&config);
+    }
+
+    /// An erased EEPROM of `size` bytes.
+    pub fn add_eeprom(&mut self, config: EepromConfig, size: usize) {
+        self.eeprom = Some(Eeprom::new(config, size));
+        self.hooks.eeprom(&config);
+    }
+
+    /// The register that divides the clock, and the frequency of the oscillator.
+    pub fn add_clock(&mut self, config: ClockConfig, hz: u32) {
+        self.clock = Clock::new(hz);
+        self.hooks.clock(config.clkpr);
+    }
+
+    pub fn add_watchdog(&mut self, config: WatchdogConfig) {
+        self.watchdog = Some(Watchdog::new(config));
+        self.hooks.watchdog(config.wdtcsr);
     }
 
     /// Something outside gives a pin a level. The chip sees it when the pin is an input.
@@ -83,18 +190,37 @@ impl Avr {
         self.count_clock_edges();
     }
 
-    /// A reset from outside. Everything scheduled is forgotten.
+    /// A byte begins to arrive at a serial port. False when it cannot take one now.
+    pub fn receive(&mut self, usart: u8, value: u8) -> bool {
+        let usart = self.usarts.get_mut(usize::from(usart));
+        usart.is_some_and(|usart| usart.receive(&mut self.cpu, value))
+    }
+
+    /// Starts the program again. As in avr8js, only PC, SP and the pending interrupts are reset.
     pub fn reset(&mut self) {
         self.cpu.restart();
-        self.cpu.clear_events();
     }
 
     /// What happens between two instructions: an event that is due, then an interrupt.
     pub fn tick(&mut self) {
+        self.fire_events();
+        self.serve_interrupt();
+    }
+
+    /// The first half of [`Avr::tick`]. True if it has asked something that a host has said it would
+    /// answer ([`Twi::attached`]), and the answer can change which interrupt comes now.
+    pub fn fire_events(&mut self) -> bool {
         self.count_clock_edges();
-        if let Some(event) = self.cpu.take_due_event() {
-            self.fire(event);
-        }
+        let Some(event) = self.cpu.take_due_event() else {
+            return false;
+        };
+        let asks = self.fire(event);
+        self.count_clock_edges();
+        asks
+    }
+
+    /// The second half of [`Avr::tick`].
+    pub fn serve_interrupt(&mut self) {
         if let Some(interrupt) = self.cpu.next_interrupt() {
             self.cpu.interrupt(interrupt.address);
             let stays = match interrupt.sticky {
@@ -108,16 +234,66 @@ impl Avr {
         }
     }
 
-    fn fire(&mut self, event: Event) {
+    fn fire(&mut self, event: Event) -> bool {
+        let Avr { cpu, ports, .. } = self;
         match event {
-            Event::Host(id) => self.cpu.emit(Signal::Host(id)),
+            Event::Host(id) => cpu.emit(Signal::Host(id)),
             Event::Timer(i) => {
                 if let Some(timer) = self.timers.get_mut(usize::from(i)) {
-                    timer.step(&mut self.cpu, &mut self.ports);
+                    timer.step(cpu, ports);
+                }
+            }
+            Event::TinyTimer => {
+                if let Some(timer) = &mut self.tiny_timer {
+                    timer.step(cpu, ports);
+                }
+            }
+            Event::UsartSent(i) => {
+                if let Some(usart) = self.usarts.get_mut(usize::from(i)) {
+                    usart.sent(cpu);
+                }
+            }
+            Event::UsartReceived { usart, value } => {
+                if let Some(usart) = self.usarts.get_mut(usize::from(usart)) {
+                    usart.received(cpu, value);
+                }
+            }
+            Event::SpiDone { spi, value } => {
+                if let Some(spi) = self.spis.get_mut(usize::from(spi)) {
+                    spi.complete(cpu, value);
+                }
+            }
+            Event::Twi {
+                twi,
+                control,
+                status,
+                data,
+            } => {
+                let twi = self.twis.get_mut(usize::from(twi));
+                return twi.is_some_and(|twi| twi.begin(cpu, control, status, data));
+            }
+            Event::AdcDone(result) => {
+                if let Some(adc) = &mut self.adc {
+                    adc.complete(cpu, result);
+                }
+            }
+            Event::EepromDisarm => {
+                if let Some(eeprom) = &mut self.eeprom {
+                    eeprom.disarm(cpu);
+                }
+            }
+            Event::EepromReady => {
+                if let Some(eeprom) = &mut self.eeprom {
+                    eeprom.ready(cpu);
+                }
+            }
+            Event::Watchdog => {
+                if let Some(watchdog) = &mut self.watchdog {
+                    watchdog.check(cpu, &self.clock);
                 }
             }
         }
-        self.count_clock_edges();
+        false
     }
 
     /// Lets the timers count the edges on their clock pins, one after the other. A timer that counts can
@@ -142,12 +318,19 @@ impl Avr {
         self.cpu.look_up();
     }
 
-    /// Runs until `cycles` is reached, or an output waits to be taken.
+    /// Runs until `cycles` is reached, or an output waits to be taken. When it stops with a question
+    /// ([`Avr::fire_events`]), answers given before the next call come in time.
     pub fn run(&mut self, cycles: u64) {
+        if self.cpu.outputs().is_empty() && std::mem::take(&mut self.interrupted) {
+            self.serve_interrupt();
+        }
         while self.cpu.cycles < cycles && self.cpu.outputs().is_empty() {
             self.instruction();
             if self.cpu.cycles >= self.cpu.wake {
-                self.tick();
+                self.interrupted = self.fire_events();
+                if !self.interrupted {
+                    self.serve_interrupt();
+                }
             }
         }
     }
