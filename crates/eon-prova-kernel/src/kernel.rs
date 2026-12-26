@@ -709,7 +709,8 @@ impl State {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{Behaviour, Causes, Ctx, Delay, PartSpec};
+    use crate::{Behaviour, Causes, Conductor, Ctx, Delay, Drive, ElementSpec, PartSpec, PinRole};
+    use crate::{Junction, PinRef, PinSpec};
 
     /// Gives out a hundred bytes every microsecond.
     #[derive(Clone)]
@@ -800,5 +801,87 @@ mod tests {
         // A Vec doubles when it grows.
         assert!(sizes.max() <= Some(2 * (LOG_ENTRIES / 2 + 100)));
         assert!(kernel.state.log.capacity() <= 2 * (LOG_ENTRIES + 200));
+    }
+
+    /// Its pin is high and low for half a second each.
+    #[derive(Clone)]
+    struct Blink {
+        high: bool,
+    }
+
+    impl Behaviour for Blink {
+        fn react(&mut self, _why: &Causes, ctx: &mut Ctx<'_>) {
+            self.high = !self.high;
+            let drive = if self.high {
+                Drive::high(0.04)
+            } else {
+                Drive::low(0.04)
+            };
+            ctx.drive(0, drive, Delay::MIN);
+            ctx.wake(0, Delay::new(Span::from_ms(500)));
+        }
+
+        fn boxed_clone(&self) -> Box<dyn Behaviour> {
+            Box::new(self.clone())
+        }
+    }
+
+    /// Six changes in three seconds, and two solves for them: the others are remembered. One more is that of
+    /// the first instant, in which nothing drives the pin yet.
+    #[test]
+    fn a_blinking_led_solves_its_island_twice() {
+        let pin = |name: &str, role| PinSpec {
+            name: name.into(),
+            role,
+            sense: None,
+        };
+        let pins = vec![
+            pin("out", PinRole::Io),
+            pin("VCC", PinRole::Supply),
+            pin("GND", PinRole::Ground),
+        ];
+        let blink = PartSpec::behaviour("blink", pins, Box::new(Blink { high: false }));
+        let supply = vec![
+            pin("5V", PinRole::Rail(5.0)),
+            pin("GND", PinRole::Rail(0.0)),
+        ];
+        let led = ElementSpec {
+            a: 0,
+            b: 1,
+            what: Conductor::Junction(Junction {
+                saturation: 1e-20,
+                emission: 1.8,
+                ohms: 220.0,
+                breakdown: None,
+            }),
+            most_amps: None,
+            most_reverse: None,
+        };
+        let ends = vec![pin("a", PinRole::Io), pin("c", PinRole::Io)];
+        let wire =
+            |a: (&str, &str), b: (&str, &str)| (PinRef::new(a.0, a.1), PinRef::new(b.0, b.1));
+        let netlist = Netlist {
+            parts: vec![
+                blink,
+                PartSpec::metal("supply", supply, Vec::new()),
+                PartSpec::metal("led", ends, Vec::new()).elements(vec![led]),
+            ],
+            wires: vec![
+                wire(("blink", "VCC"), ("supply", "5V")),
+                wire(("blink", "GND"), ("supply", "GND")),
+                wire(("blink", "out"), ("led", "a")),
+                wire(("led", "c"), ("supply", "GND")),
+            ],
+            ..Netlist::default()
+        };
+        let mut kernel = Kernel::new(netlist, &Options::default()).unwrap();
+        // No state is forgotten with so few, so each that was solved is still there.
+        let mut solved = |end: SimTime| {
+            let status = kernel.run_until(end, Work::new(u64::MAX));
+            assert_eq!(status, RunStatus::Reached);
+            kernel.state.groups[0].islands[0].states()
+        };
+        assert_eq!(solved(SimTime::ZERO), 1);
+        assert_eq!(solved(SimTime::ZERO.after(Span::from_ms(3_000))), 1 + 2);
     }
 }
