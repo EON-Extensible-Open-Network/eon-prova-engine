@@ -1066,3 +1066,14 @@ fn usidc_shows_that_somebody_holds_the_data_line() {
     avr.write_data(USIDR, 0x80);
     assert_eq!(avr.read_data(USISR) & USIDC, USIDC);
 }
+
+/// DS 21.9.2, 21.9.4, 21.9.5 and 19.10.4, "Initial Value". TWINT is set here from the start, so a program that
+/// waits for it before its first START does not see its mistake.
+#[test]
+#[ignore = "F64: known deviation, task L"]
+fn registers_begin_with_their_initial_values() {
+    let mut avr = chip();
+    let registers = [TWCR, TWDR, 0xba, 0xc2]; // the last two are TWAR and UCSR0C
+    let values = registers.map(|register| avr.read_data(register));
+    assert_eq!(values, [0, 0xff, 0xfe, 0x06]);
+}
