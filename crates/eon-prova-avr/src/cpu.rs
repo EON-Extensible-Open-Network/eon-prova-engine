@@ -394,6 +394,13 @@ impl Cpu {
         found.map(|e| e.due)
     }
 
+    /// When the next event that is no timer's is due.
+    pub(crate) fn other_due(&self) -> Option<u64> {
+        let mut events = self.events.iter().rev();
+        let found = events.find(|e| !matches!(e.event, Event::Timer(_)));
+        found.map(|e| e.due)
+    }
+
     /// Whether the order of the events matters in this tick.
     pub(crate) fn several_are_due(&self) -> bool {
         let second = self.events.iter().rev().nth(1);

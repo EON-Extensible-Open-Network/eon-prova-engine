@@ -682,10 +682,26 @@ impl Timer {
             cpu.clear_event(Event::Timer(self.index));
             return;
         }
+        self.due = self.next_visible_cycle();
+        cpu.schedule_timer(self.index, self.due);
+    }
+
+    /// The cycle of the next step that shows, the last of all if none will.
+    fn next_visible_cycle(&self) -> u64 {
         let steps = self.next_visible_step();
         let cycles = steps.map_or(u64::MAX, |n| u64::from(n) * u64::from(self.divider));
-        self.due = self.last_cycle.saturating_add(cycles);
-        cpu.schedule_timer(self.index, self.due);
+        self.last_cycle.saturating_add(cycles)
+    }
+
+    /// When something will show next, whatever a host has written to the data since the last tick.
+    pub(crate) fn next_due(&self, cpu: &Cpu) -> Option<u64> {
+        if self.tcnt_updated || self.update_divider || self.divider == 0 {
+            return cpu.timer_due(self.index);
+        }
+        let mut timer = self.clone();
+        timer.seen = timer.flags_and_enables(cpu);
+        timer.catch_up(cpu.boundary);
+        Some(timer.next_visible_cycle()).filter(|&due| due != u64::MAX)
     }
 
     /// How many steps it is to the next one that may show; never too many. `None` if none will.

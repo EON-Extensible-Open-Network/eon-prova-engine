@@ -268,6 +268,19 @@ impl Avr {
         false
     }
 
+    /// The cycle of the next event that can show: something the chip does by itself, without an instruction or
+    /// a host. Until then no flag, register or pin changes but the counters of the timers. `None` if nothing
+    /// will come. In the middle of a tick ([`Avr::fire_events`]) the cycle may be over. An interrupt that is
+    /// already pending is no event.
+    ///
+    /// A host that lets time pass without instructions, because the chip sleeps, goes to the cycle before this
+    /// one first, and then to this one, each time with a [`Avr::tick`]. In one go it would be as in a very long
+    /// instruction: a timer that comes back to where it was does not see that it met its compare value.
+    pub fn next_event_cycle(&self) -> Option<u64> {
+        let timers = self.timers.iter().filter_map(|t| t.next_due(&self.cpu));
+        timers.chain(self.cpu.other_due()).min()
+    }
+
     /// The second half of [`Avr::tick`], after [`Avr::fire_events`] has returned false.
     pub fn serve_interrupt(&mut self) {
         if let Some(interrupt) = self.cpu.next_interrupt() {

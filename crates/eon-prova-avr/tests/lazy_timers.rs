@@ -303,11 +303,11 @@ fn a_host_can_go_far_forward() {
         avr.tick();
         avr.cpu.cycles += 7;
     }
-    let outside = |avr| {
+    let seen = |avr| {
         let (_, _, data, counters, pins) = state(avr);
         (data, counters, pins)
     };
-    assert_eq!(outside(&near), outside(&far));
+    assert_eq!(seen(&near), seen(&far));
 }
 
 #[test]
@@ -560,4 +560,85 @@ fn a_written_counter_is_read_back_at_once() {
     avr.run(100);
     avr.write_data(0x46, 77);
     assert_eq!(avr.read_data(0x46), 77);
+}
+
+/// Nothing happens before the cycle that is named, and a host that skips the time until then misses nothing.
+#[test]
+fn the_next_event_is_named() {
+    let mut avr = Avr::atmega328p(&[0; 0x40], HZ);
+    assert_eq!(avr.next_event_cycle(), None);
+    avr.cpu.add_event(Event::Host(1), 5000);
+    assert_eq!(avr.next_event_cycle(), Some(5000));
+    avr.write_data(0x47, 99);
+    avr.write_data(0x45, 2);
+    assert_eq!(avr.next_event_cycle(), Some(1)); // the clock is selected
+    avr.cpu.cycles = 1;
+    avr.tick();
+    assert_eq!(avr.next_event_cycle(), Some(1 + 8 * 99)); // OCF0A
+    avr.cpu.data[0x35] = 7; // all flags are set, and no interrupt is enabled
+    assert_eq!(avr.next_event_cycle(), Some(5000));
+    avr.cpu.data[0x6e] = 1;
+    assert_eq!(avr.next_event_cycle(), Some(1 + 8 * 256));
+    avr.cpu.data[0x6e] = 0;
+    avr.cpu.cycles = 3000;
+    avr.tick();
+    avr.cpu.data[0x35] = 0; // the overflow at 2049 is over
+    assert_eq!(avr.next_event_cycle(), Some(1 + 8 * 512));
+    avr.cpu.data[0x35] = 7;
+    avr.cpu.clear_event(Event::Host(1));
+    assert_eq!(avr.next_event_cycle(), None);
+
+    let mut random = Random {
+        seed: 7,
+        external: false,
+    };
+    let [mut named, mut exact] = [0, 0];
+    for number in 0..400 {
+        let mut skips = Avr::atmega328p(&[0; 0x40], HZ);
+        for address in [0x24, 0x25, 0x2a, 0x2b] {
+            skips.write_data(address, 0xff);
+        }
+        for _ in 0..60 {
+            let register = random.register();
+            skips.write_data(register, random.value(register));
+        }
+        outside(&mut skips);
+        let mut waits = skips.clone();
+        for event in 0..12 {
+            let start = waits.cpu.cycles;
+            let due = skips.next_event_cycle();
+            let end = due.unwrap_or(u64::MAX).min(start + 3000);
+            let place =
+                format!("chip {number}, event {event}, cycles {start} to {end}, due {due:?}");
+            let before = outside(&mut waits);
+            for cycle in start + 1..end {
+                waits.cpu.cycles = cycle;
+                read_counters(&mut waits);
+                waits.tick();
+                assert!(outside(&mut waits) == before, "{place}: {cycle}");
+            }
+            for cycle in [end - 1, end] {
+                skips.cpu.cycles = cycle.max(start);
+                skips.tick();
+            }
+            waits.cpu.cycles = end;
+            read_counters(&mut waits);
+            waits.tick();
+            let after = outside(&mut waits);
+            assert!(outside(&mut skips) == after, "{place}");
+            assert!(state(&skips) == state(&waits), "{place}");
+            named += usize::from(due == Some(end));
+            exact += usize::from(due == Some(end) && before != after);
+        }
+    }
+    // The others could have shown, but the pin was at that level already, or the like.
+    assert!(named > 4000 && exact > 1000, "{named}, {exact}");
+}
+
+/// What the chip has said and stored.
+fn outside(avr: &mut Avr) -> (Vec<Signal>, Vec<u8>) {
+    let mut said = Vec::new();
+    avr.cpu.take_outputs(&mut said);
+    let signals = said.iter().map(|output| output.signal).collect();
+    (signals, avr.cpu.data[..0x100].to_vec())
 }
