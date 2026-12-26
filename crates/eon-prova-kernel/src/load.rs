@@ -712,6 +712,7 @@ impl Building {
                 seen: volts.unwrap_or(0.0),
                 watched: false,
                 planned: VecDeque::new(),
+                rival: None,
             });
         }
         let inside = match spec.inside {
@@ -915,12 +916,15 @@ impl Building {
                 floating.push(net as u32);
             }
             let start = members.len();
+            let stands = |&pin: &u32| self.parts[pins[pin as usize].part as usize].most_amps;
+            let least_amps = of_net.pins.iter().map(stands).fold(f64::INFINITY, f64::min);
             members.extend(of_net.pins);
             nets.push(Net {
                 island: None,
                 members: start..members.len(),
                 touched: false,
                 floats: false,
+                least_amps,
             });
         }
         let mut elements = self.elements;

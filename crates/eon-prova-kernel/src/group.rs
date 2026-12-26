@@ -119,6 +119,8 @@ pub(crate) struct Pin {
     pub watched: bool,
     /// Earliest first. A behaviour has at most one, a chip any number.
     pub planned: VecDeque<(SimTime, Drive)>,
+    /// The first pin that it was reported to drive against.
+    pub rival: Option<u32>,
 }
 
 impl Wired {
@@ -157,6 +159,8 @@ pub(crate) struct Net {
     pub members: Range<usize>,
     pub touched: bool,
     pub floats: bool,
+    /// The least that one of its pins stands to drive.
+    pub least_amps: f64,
 }
 
 #[derive(Clone)]
@@ -553,17 +557,81 @@ impl Group {
             }
         }
         if settled == Settled::Solved {
-            self.check_drives(t, number);
+            for n in 0..self.islands[number as usize].nets.len() {
+                self.check_net(t, self.islands[number as usize].nets[n]);
+            }
             self.check_reverse(t, number);
         }
     }
 
-    fn check_drives(&mut self, t: SimTime, number: u32) {
-        for place in 0..self.islands[number as usize].drives.len() {
-            let pin = self.islands[number as usize].drives[place];
-            let amps = self.islands[number as usize].amps(place as u32).abs();
-            self.check_amps(t, pin, amps);
+    /// Reports the pins of a net that give or take more than they stand: two that drive against each other
+    /// together, and any other one alone.
+    fn check_net(&mut self, t: SimTime, net: u32) {
+        let pair = self.conflict(t, net);
+        for member in self.nets[net as usize].members.clone() {
+            let slot = self.members[member];
+            if pair.is_none_or(|(a, b)| slot != a && slot != b) {
+                self.check_amps(t, slot, self.gives(net, slot).abs());
+            }
         }
+    }
+
+    /// Amperes from a pin into its net, from what was solved last. Of a bare net they are as exact as its
+    /// voltage; [`Group::drive_amps`] is better and slower.
+    fn gives(&self, net: u32, slot: u32) -> f64 {
+        let pin = &self.pins[slot as usize];
+        match self.nets[net as usize].island {
+            Some((island, _)) => -self.islands[island as usize].amps(pin.place),
+            None => pin.branch.siemens * (pin.branch.volts - pin.seen),
+        }
+    }
+
+    /// Two outputs that drive against each other, one of them with more than it stands: the one that gives
+    /// most and the one that takes most.
+    fn conflict(&mut self, t: SimTime, net: u32) -> Option<(u32, u32)> {
+        // Amperes of all, and those of the first with the most.
+        let (mut give, mut take) = ((0.0, 0.0, None), (0.0, 0.0, None));
+        for &slot in &self.members[self.nets[net as usize].members.clone()] {
+            let amps = self.gives(net, slot);
+            let side = if amps > 0.0 { &mut give } else { &mut take };
+            side.0 += amps.abs();
+            if amps.abs() > side.1 {
+                (side.1, side.2) = (amps.abs(), Some(slot));
+            }
+        }
+        let pair = (give.2?, take.2?);
+        let between = f64::min(give.0, take.0);
+        let of = |slot: u32| {
+            let pin = &self.pins[slot as usize];
+            (pin.number, &self.parts[pin.part as usize])
+        };
+        let (first, second) = (pair.0.min(pair.1), pair.0.max(pair.1));
+        let ((one, part), (two, another)) = (of(first), of(second));
+        let most = f64::min(part.most_amps, another.most_amps);
+        if between <= most {
+            return None;
+        }
+        let rivals = [first, second].map(|slot| self.pins[slot as usize].rival);
+        let same = part.ix == another.ix;
+        let entry = Entry {
+            at: t,
+            part: part.ix,
+            what: What::Diagnostic(Diagnostic {
+                code: Diagnostic::OUTPUT_CONFLICT,
+                severity: Severity::Error,
+                pins: if same { vec![one, two] } else { vec![one] },
+                other: (!same).then_some((PartIx(another.ix), two)),
+                values: vec![between, most],
+            }),
+        };
+        // Of many pins that take turns not all pairs are named, but every pin is.
+        let known = rivals[0] == Some(second) || rivals[1] == Some(first);
+        if known || rivals.contains(&None) {
+            self.pins[first as usize].rival.get_or_insert(second);
+            self.pins[second as usize].rival.get_or_insert(first);
+            self.log.push(entry);
+        }
+        Some(pair)
     }
 
     /// Reports junctions that stand against more than they are rated for. A remembered state has been looked
@@ -583,6 +651,7 @@ impl Group {
                     code: Diagnostic::REVERSED_PART,
                     severity: Severity::Warning,
                     pins: vec![element.a, element.b],
+                    other: None,
                     values: vec![volts, most],
                 }),
             });
@@ -601,6 +670,7 @@ impl Group {
                     code: Diagnostic::PIN_OVER_CURRENT,
                     severity: Severity::Error,
                     pins: vec![pin.number],
+                    other: None,
                     values: vec![amps, part.most_amps],
                 }),
             });
@@ -710,18 +780,23 @@ impl Group {
         }
     }
 
-    fn solve(&mut self, t: SimTime, net: u32, work: &mut Work) {
-        let net = &mut self.nets[net as usize];
+    fn solve(&mut self, t: SimTime, number: u32, work: &mut Work) {
+        let net = &mut self.nets[number as usize];
         net.touched = false;
         let members = net.members.clone();
         work.take(members.len() as u64);
         let branches = self.members[members.clone()].iter();
-        let volts = solve(branches.map(|&pin| self.pins[pin as usize].branch));
-        net.floats = volts.is_none();
+        let solved = solve(branches.map(|&pin| self.pins[pin as usize].branch));
+        net.floats = solved.is_none();
+        let least_amps = net.least_amps;
         // A net that floats keeps its voltage and its levels.
-        if let Some(volts) = volts {
+        if let Some((volts, most)) = solved {
             for member in members {
                 self.sense(t, self.members[member] as usize, volts);
+            }
+            // Never for an output with nothing against it, so its edges cost nothing more.
+            if most > least_amps {
+                self.check_net(t, number);
             }
         }
     }
@@ -847,6 +922,7 @@ impl Group {
                         code: Diagnostic::LED_OVER_CURRENT,
                         severity: Severity::Warning,
                         pins: vec![element.a, element.b],
+                        other: None,
                         values: vec![mean, most],
                     }),
                 });
@@ -890,6 +966,7 @@ impl Group {
                         code: Diagnostic::FLOATING_INPUT,
                         severity: Severity::Warning,
                         pins: vec![pin.number],
+                        other: None,
                         values: Vec::new(),
                     }),
                 });
@@ -918,6 +995,7 @@ impl Part {
                     code: Diagnostic::FAST_OSCILLATION,
                     severity: Severity::Warning,
                     pins: (0..64).filter(|&p| self.busy_pins >> p & 1 != 0).collect(),
+                    other: None,
                     values: vec![swings / seconds],
                 }),
             });

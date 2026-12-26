@@ -32,6 +32,7 @@ file into `tools/check.sh` and `clippy.toml`, and cover every crate;
   and an LED over 20 mA are reported.
 - The parts `pushbutton-6mm` and `pushbutton`: a switch of 0.1 ohm that the control `pressed`
   closes. No contact bounce yet.
+- Two outputs that drive against each other are reported with both pins (`OutputConflict`).
 - `eon-prova-engine` itself: a circuit of boards with their programs becomes a simulation.
   The first board is the Arduino Uno R3 with its serial monitor, reset button and the LED
   beside pin 13. Serial bytes go over the pins bit by bit, in both directions.

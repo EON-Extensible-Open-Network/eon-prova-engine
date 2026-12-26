@@ -117,10 +117,13 @@ impl Behaviour for Wild {
 }
 
 fn wild_diagnostic(random: &mut Random) -> Diagnostic {
+    let code = ["A", "B"][random.below(2)];
+    let pin = random.next() as u16 >> random.below(16);
     Diagnostic {
-        code: ["A", "B"][random.below(2)],
+        code,
         severity: Severity::Error,
-        pins: vec![random.next() as u16 >> random.below(16)],
+        pins: vec![pin],
+        other: (pin % 4 == 1).then_some((PartIx(pin.into()), pin)),
         values: vec![wild_number(random)],
     }
 }

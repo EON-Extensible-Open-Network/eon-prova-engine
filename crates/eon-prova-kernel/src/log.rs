@@ -8,7 +8,8 @@
 //! The hash of the trace is the 64-bit FNV-1a of all entries, each written as the time (u64, little
 //! endian), one letter, the id of the part and a zero byte, and then
 //! `L`: name of the pin, 0, level; `S`: port, byte;
-//! `D`: code, 0, number of pins (u32), their names with a 0 each, number of values (u32), the values;
+//! `D`: code, 0, number of pins (u32), their names with a 0 each, number of values (u32), the values, and
+//! if there is a pin of another part its id and its name with a 0 each;
 //! `V`: number of the view, kind, bytes. Indices are never in it, so it survives a change of their meaning.
 
 use crate::load::Names;
@@ -98,7 +99,10 @@ fn line(entry: &Entry, names: &Names) -> String {
         What::Serial { port, byte, .. } => write!(line, " serial {port}: {byte:#04x}"),
         What::Diagnostic(d) => {
             let pins: Vec<&str> = d.pins.iter().map(|&p| names.pin(entry.part, p)).collect();
-            write!(line, " {:?} {} {pins:?} {:?}", d.severity, d.code, d.values)
+            let _ = write!(line, " {:?} {} {pins:?} {:?}", d.severity, d.code, d.values);
+            d.other.map_or(Ok(()), |(part, pin)| {
+                write!(line, " {}:{}", names.part(part.0), names.pin(part.0, pin))
+            })
         }
         What::View { view, value } => write!(line, " view {view}: {value:?}"),
     };
@@ -152,6 +156,10 @@ impl Fnv {
                 self.bytes(&(d.values.len() as u32).to_le_bytes());
                 for value in &d.values {
                     self.bytes(&value.to_le_bytes());
+                }
+                if let Some((part, pin)) = d.other {
+                    self.name(names.part(part.0));
+                    self.name(names.pin(part.0, pin));
                 }
             }
             What::View { view, value } => {

@@ -14,6 +14,8 @@ pub struct Diagnostic {
     pub severity: Severity,
     /// Pins of the part that raises it.
     pub pins: Vec<u16>,
+    /// One more pin, if it belongs to another part.
+    pub other: Option<(PartIx, u16)>,
     /// In SI units; the code says which.
     pub values: Vec<f64>,
 }
@@ -37,6 +39,11 @@ impl Diagnostic {
     /// A pin drives more current than it stands ([`crate::PartSpec::most_amps`]). Values: both, in amperes.
     /// Looked for when an island is solved, and when a pin that is wired straight to a fixed voltage changes.
     pub const PIN_OVER_CURRENT: &'static str = "PinOverCurrent";
+    /// Two outputs on one net drive against each other, with more current than one of them stands. `pins` has
+    /// the one that gives most and the one that takes most, or the first of the two if the second is in
+    /// another part ([`Diagnostic::other`]). Values: what flows from outputs into outputs of this net and what
+    /// the weaker of the two stands, in amperes. Looked for like the current of a pin.
+    pub const OUTPUT_CONFLICT: &'static str = "OutputConflict";
     /// The program uses the analog converter, which is not simulated yet: it reads 0 V.
     pub const ADC_NOT_SIMULATED: &'static str = "AdcNotSimulated";
     /// The program uses SPI, which is not on the pins yet.

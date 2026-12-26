@@ -176,15 +176,19 @@ impl Thresholds {
 ///
 /// The mean is taken of the differences to the first source. So outputs that agree give exactly their
 /// voltage, which the plain sum of products does not.
-pub(crate) fn solve(branches: impl Iterator<Item = Branch>) -> Option<f64> {
+///
+/// The second number is a bound: no more amperes than that flow from pins of the net into others of it.
+pub(crate) fn solve(branches: impl Iterator<Item = Branch>) -> Option<(f64, f64)> {
     let mut conducting = branches.filter(|b| b.siemens > 0.0);
     let first = conducting.next()?;
-    let (mut amps, mut siemens) = (0.0, first.siemens);
+    let (mut amps, mut siemens, mut most) = (0.0_f64, first.siemens, 0.0);
     for branch in conducting {
-        amps += branch.siemens * (branch.volts - first.volts);
+        let to_first = branch.siemens * (branch.volts - first.volts);
+        amps += to_first;
+        most += to_first.abs();
         siemens += branch.siemens;
     }
-    Some(first.volts + amps / siemens)
+    Some((first.volts + amps / siemens, most))
 }
 
 #[cfg(test)]
@@ -201,7 +205,7 @@ mod tests {
     const PULL_UP: f64 = 1.0 / 35_000.0;
 
     fn volts(drives: &[Drive]) -> Option<f64> {
-        solve(drives.iter().map(|&d| AT_5_V.branch(d)))
+        solve(drives.iter().map(|&d| AT_5_V.branch(d))).map(|solved| solved.0)
     }
 
     #[test]
@@ -222,7 +226,7 @@ mod tests {
             ..AT_5_V
         };
         let drives = [OUTPUT, PULL_UP, 0.1, 1.0 / 3.0].map(|g| rails.branch(Drive::high(g)));
-        assert_eq!(solve(drives.into_iter()), Some(3.3));
+        assert_eq!(solve(drives.into_iter()), Some((3.3, 0.0)));
     }
 
     #[test]

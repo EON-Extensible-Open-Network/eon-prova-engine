@@ -144,7 +144,8 @@ fixed or reference net is *barely held*: meters show its value marked "floating"
 answer does not depend on what else is loaded. An island with more than 1 024 numbers (inputs, nets, elements) remembers fewer than 64 states, at least 2. A
 forgotten state leaves its ampere-seconds behind. A net that nothing holds shows the solver's number with the mark `Not`, while the pins on it keep their
 levels. A supply or ground pin of a part on a net that is not fixed is refused at load (`SupplyNotFixed`): "`High` is a resistor to that net" (§2.1) is not
-built. Over-currents of pins are looked for whenever an island is solved, not on bare nets, whose edges would pay for it.
+built. Over-currents of pins are looked for whenever an island is solved. On a bare net they need two outputs that differ,
+and only then are they looked for, so an edge of a net with one output pays one comparison.
 
 **What happens when something is clipped to a digital net:**
 
@@ -858,8 +859,12 @@ has the Turkish and English text. It is raised once per cause.
 | `AdcNotSimulated`, `SpiNotSimulated`, `TwiNotSimulated` | warning | the first use of a unit that is not simulated yet; pins: the channel's, if it is a pin; the four of SPI; SDA and SCL |
 
 *As built:* `PinOverCurrent` is looked for when an island is solved and when a pin wired straight to a fixed voltage
-changes; a bare net costs nothing for it. `LedOverCurrent` and `PinOverCurrent` are the two of these that the
-circuits with parts raise, with `ReversedPart`.
+changes. `LedOverCurrent`, `PinOverCurrent`, `OutputConflict` and `ReversedPart` are what circuits with parts raise.
+
+`OutputConflict`: on one net, more current flows from outputs into outputs than one of the two strongest opponents
+stands. It names those two instead of a `PinOverCurrent` for each; other pins over their limit get their own. Values: that
+current and the limit. The second pin may belong to another part (`Diagnostic::other`). Only what is there at the end of an
+instant counts, so pins that change over together are no conflict. Of n pins that take turns at most n pairs are named.
 
 `ReversedPart` for an LED: when its island is solved, the cathode is more than **4 V** above the anode and both ends are
 firmly held; once per LED, values: the volts and 4. The usual rating is 5 V (estimated), which a reversed LED on a 5 V

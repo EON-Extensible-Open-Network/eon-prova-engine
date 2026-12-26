@@ -433,6 +433,7 @@ impl Atmega328p {
                 code,
                 severity: Severity::Warning,
                 pins,
+                other: None,
                 values,
             };
             out.push(CoreOutput::Note { at, what });

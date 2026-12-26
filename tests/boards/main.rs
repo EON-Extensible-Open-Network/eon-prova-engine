@@ -11,6 +11,7 @@
 )]
 
 mod button;
+mod conflict;
 mod diagnostics;
 mod golden;
 mod load;

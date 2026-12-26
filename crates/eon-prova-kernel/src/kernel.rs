@@ -223,6 +223,9 @@ struct Probe {
     edges: Tail<Edge>,
 }
 
+/// Part, code, pins, and the pin of another part.
+type Cause = (u32, &'static str, Vec<u16>, Option<(PartIx, u16)>);
+
 /// A circuit while it is simulated. Plain data: [`Kernel::try_clone`] gives a second one that goes on in
 /// the same way, and a host may move it to another thread.
 pub struct Kernel {
@@ -248,7 +251,7 @@ struct State {
     trace: Trace,
     raised: Vec<Raised>,
     /// Where in `raised` a cause is.
-    causes: BTreeMap<(u32, &'static str, Vec<u16>), usize>,
+    causes: BTreeMap<Cause, usize>,
     serial: BTreeMap<(u32, u8), Port>,
     probes: Vec<Probe>,
     views: BTreeMap<(u32, u8), (u64, ViewValue)>,
@@ -291,6 +294,7 @@ impl Kernel {
                 code: Diagnostic::NOT_POWERED,
                 severity: Severity::Warning,
                 pins: vec![pin],
+                other: None,
                 values: Vec::new(),
             }),
         });
@@ -684,7 +688,7 @@ impl State {
             }
             What::View { .. } => self.trace.add(entry, &self.names),
             What::Diagnostic(what) => {
-                let cause = (part, what.code, what.pins.clone());
+                let cause = (part, what.code, what.pins.clone(), what.other);
                 if let Some(raised) = self
                     .causes
                     .get(&cause)
