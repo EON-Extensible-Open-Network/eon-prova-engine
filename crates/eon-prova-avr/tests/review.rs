@@ -9,7 +9,7 @@
 
 use eon_prova_avr::{
     Arrived, Avr, ClockConfig, CompareConfig, Output, PinState, PortConfig, Signal, TimerConfig,
-    TIMER_0, TINY_TIMER_1,
+    TwiAction, TIMER_0, TINY_TIMER_1,
 };
 
 const HZ: u32 = 16_000_000;
@@ -754,4 +754,315 @@ fn didr0_switches_a_digital_input_off() {
     avr.set_pin(1, 0, true); // PC0
     avr.write_data(0x7e, 1);
     assert_eq!(avr.read_data(0x26) & 1, 0);
+}
+
+const TIFR_TINY: u16 = 0x58;
+const TCCR1_TINY: u16 = 0x50;
+const TCNT1_TINY: u16 = 0x4f;
+const OCR1A_TINY: u16 = 0x4e;
+const OCR1C_TINY: u16 = 0x4d;
+const GTCCR_TINY: u16 = 0x4c;
+const DDRB_TINY: u16 = 0x37;
+const PORTB_TINY: u16 = 0x38;
+
+/// DS85 12.2.2: "Timer/Counter1 acts as an up-counter, counting from $00 up to the value specified in the
+/// output compare register OCR1C, and starting from $00 up again." Here it counts up and down, so a PWM signal
+/// has half the frequency.
+#[test]
+#[ignore = "F45: known deviation, task L"]
+fn timer_1_of_an_attiny85_only_counts_up_in_pwm_mode() {
+    let mut avr = attiny85();
+    avr.write_data(OCR1C_TINY, 99);
+    avr.write_data(TCCR1_TINY, 0x64); // PWM on OC1A, clock / 8
+    let mut backwards = 0;
+    let mut before = 0;
+    for _ in 0..1000 {
+        run(&mut avr, 8);
+        let now = avr.read_data(TCNT1_TINY);
+        backwards += usize::from(now < before && now != 0);
+        before = now;
+    }
+    assert_eq!(backwards, 0);
+}
+
+/// DS85 table 12-1: with `COM1A1:0` = 1 "`OC1x` cleared on compare match. Set when TCNT1 = $00", and its inverted
+/// partner, which is on PB0 (table 10-4), the other way round. Here OC1A toggles at a match and PB0 is left out.
+#[test]
+#[ignore = "F46: known deviation, task L"]
+fn oc1a_of_an_attiny85_has_an_inverted_partner_on_pb0() {
+    let mut avr = attiny85();
+    avr.write_data(DDRB_TINY, 3);
+    avr.write_data(OCR1C_TINY, 99);
+    avr.write_data(OCR1A_TINY, 49);
+    avr.write_data(TCCR1_TINY, 0x54); // PWM on OC1A and its partner, clock / 8
+    run(&mut avr, 10_000);
+    let (mut high, mut partner) = (0, 0);
+    for _ in 0..1000 {
+        run(&mut avr, 8);
+        high += u32::from(avr.pin_state(0, 1) == Some(PinState::High));
+        partner += u32::from(avr.pin_state(0, 0) == Some(PinState::High));
+    }
+    assert!((450..=550).contains(&high), "high in {high} of 1000 steps");
+    assert!((450..=550).contains(&partner), "partner: {partner}");
+}
+
+/// DS85 12.3.6: the initial value of OCR1C is 0xff. Here it is 0, so a timer in PWM mode stands still until it
+/// is written.
+#[test]
+#[ignore = "F47: known deviation, task L"]
+fn ocr1c_of_an_attiny85_starts_at_255() {
+    let mut avr = attiny85();
+    assert_eq!(avr.read_data(OCR1C_TINY), 0xff);
+}
+
+/// DS85 12.3.9, PLOCK: "When the PLOCK bit is set, the PLL is locked to the reference clock", within 100 us
+/// after PLLE. A program that uses the fast clock of timer 1 waits for it, here for ever.
+#[test]
+#[ignore = "F48: known deviation, task L"]
+fn the_pll_of_an_attiny85_locks() {
+    let mut avr = attiny85();
+    avr.write_data(0x47, 2); // PLLCSR: PLLE
+    run(&mut avr, 16 * 150);
+    assert_eq!(avr.read_data(0x47) & 1, 1);
+}
+
+/// DS85 12.3.2, FOC1A: it "forces a change in the compare match output pin PB1 (OC1A)". Here every write to
+/// GTCCR or TCCR1 then gives OC1A and OC1B the levels of their PORT bits, so the strobe does nothing.
+#[test]
+#[ignore = "F49: known deviation, task L"]
+fn foc1a_of_an_attiny85_moves_oc1a() {
+    let mut avr = attiny85();
+    avr.write_data(DDRB_TINY, 2);
+    avr.write_data(PORTB_TINY, 0);
+    avr.write_data(TCCR1_TINY, 0x30); // set OC1A on match; the timer stands still
+    avr.write_data(GTCCR_TINY, 4); // FOC1A
+    assert_eq!(avr.pin_state(0, 1), Some(PinState::High));
+    avr.write_data(GTCCR_TINY, 0);
+    assert_eq!(avr.pin_state(0, 1), Some(PinState::High));
+}
+
+/// DS85 12.2.2: "The value is latched into OCR1A or OCR1B when the Timer/Counter reaches OCR1C."
+#[test]
+#[ignore = "F50: known deviation, task L"]
+fn ocr1a_of_an_attiny85_is_buffered_in_pwm_mode() {
+    let mut avr = attiny85();
+    avr.write_data(OCR1C_TINY, 200);
+    avr.write_data(OCR1A_TINY, 100);
+    avr.write_data(TCCR1_TINY, 0x64); // PWM on OC1A, clock / 8
+    run(&mut avr, 5000);
+    for place in [0, 10] {
+        while avr.read_data(TCNT1_TINY) != place {
+            run(&mut avr, 1);
+        }
+    }
+    avr.write_data(TIFR_TINY, 0xff);
+    avr.write_data(OCR1A_TINY, 20);
+    run(&mut avr, 15 * 8); // now it is at 25
+    assert_eq!(data(&avr, TIFR_TINY) & 0x40, 0);
+}
+
+const TWSR: u16 = 0xb9;
+const TWDR: u16 = 0xbb;
+const TWCR: u16 = 0xbc;
+const TWINT: u8 = 0x80;
+const TWSTA: u8 = 0x20;
+const TWSTO: u8 = 0x10;
+const TWWC: u8 = 0x08;
+const TWEN: u8 = 0x04;
+const TWIE: u8 = 0x01;
+
+fn asks_for_start(outputs: &[Output]) -> bool {
+    let start = |o: &Output| {
+        matches!(
+            o.signal,
+            Signal::Twi {
+                action: TwiAction::Start { .. },
+                ..
+            }
+        )
+    };
+    outputs.iter().any(start)
+}
+
+/// DS 21.6: "Note that TWINT is NOT set after a STOP condition has been sent." Here it is, and with TWIE on
+/// there is an interrupt with nothing to do.
+#[test]
+#[ignore = "F51: known deviation, task L"]
+fn twint_is_not_set_after_a_stop() {
+    let mut avr = chip();
+    avr.write_data(TWCR, TWINT | TWSTA | TWEN);
+    run(&mut avr, 10);
+    avr.write_data(TWCR, TWINT | TWSTO | TWEN);
+    run(&mut avr, 10);
+    assert_eq!(avr.read_data(TWCR), TWEN);
+}
+
+/// DS 21.9.2, TWSTA: "if the bus is not free, the TWI waits until a STOP condition is detected, and then
+/// generates a new START condition". Here a START that is asked for while the STOP is still on its way is
+/// lost; the loop that waits for TWINT is left (F51), and then nothing answers any more.
+#[test]
+#[ignore = "F52: known deviation, task L"]
+fn a_start_right_after_a_stop_waits_for_it() {
+    let mut avr = chip();
+    avr.twis[0].attached = true;
+    avr.write_data(TWCR, TWINT | TWSTA | TWEN);
+    assert!(asks_for_start(&run(&mut avr, 10)));
+    avr.twis[0].complete_start(&mut avr.cpu);
+    avr.write_data(TWCR, TWINT | TWSTO | TWEN);
+    run(&mut avr, 10);
+    avr.write_data(TWCR, TWINT | TWSTA | TWEN); // the STOP takes some microseconds
+    let mut outputs = run(&mut avr, 10);
+    avr.twis[0].complete_stop(&mut avr.cpu);
+    outputs.append(&mut run(&mut avr, 10));
+    assert!(asks_for_start(&outputs));
+}
+
+/// DS 21.9.2, TWINT: "Note that this flag is not automatically cleared by hardware when executing the
+/// interrupt routine."
+#[test]
+#[ignore = "F53: known deviation, task L"]
+fn serving_the_twi_interrupt_leaves_twint() {
+    let mut avr = chip();
+    avr.cpu.data[SREG] = GLOBAL_INTERRUPTS;
+    avr.write_data(TWCR, TWINT | TWSTA | TWEN | TWIE);
+    run(&mut avr, 10);
+    assert!(interrupted(&avr));
+    assert_eq!(avr.read_data(TWCR) & TWINT, TWINT);
+}
+
+/// DS 21.9.2, TWINT: it "must be cleared by software by writing a logic one to it", so a zero leaves it.
+#[test]
+#[ignore = "F54: known deviation, task L"]
+fn twint_is_not_cleared_by_a_zero() {
+    let mut avr = chip();
+    avr.write_data(TWCR, TWINT | TWSTA | TWEN);
+    run(&mut avr, 10);
+    avr.write_data(TWCR, TWEN | TWIE);
+    assert_eq!(avr.read_data(TWCR) & TWINT, TWINT);
+}
+
+/// DS table 21-3, STA and STO both 1: "STOP condition followed by a START condition will be transmitted and
+/// TWSTO flag will be reset". The status is that of a first START, 0x08.
+#[test]
+#[ignore = "F55: known deviation, task L"]
+fn stop_and_start_at_once_do_both() {
+    let mut avr = chip();
+    avr.write_data(TWCR, TWINT | TWSTA | TWEN);
+    run(&mut avr, 10);
+    avr.write_data(TWCR, TWINT | TWSTA | TWSTO | TWEN);
+    run(&mut avr, 10);
+    assert_eq!(avr.read_data(TWSR) & 0xf8, 0x08);
+    assert_eq!(avr.read_data(TWCR) & TWSTO, 0);
+}
+
+/// DS 21.9.2, TWEN: "If this bit is written to zero, the TWI is switched off and all TWI transmissions are
+/// terminated, regardless of any ongoing operation." This is how a program gets out of a bus that hangs.
+#[test]
+#[ignore = "F56: known deviation, task L"]
+fn switching_the_twi_off_ends_what_it_does() {
+    let mut avr = chip();
+    avr.twis[0].attached = true;
+    avr.write_data(TWCR, TWINT | TWSTA | TWEN);
+    run(&mut avr, 10); // the answer never comes
+    avr.write_data(TWCR, 0);
+    avr.write_data(TWCR, TWINT | TWSTA | TWEN);
+    assert!(asks_for_start(&run(&mut avr, 10)));
+}
+
+/// DS 21.9.2, TWWC: it "is set when attempting to write to the TWI data register TWDR when TWINT is low".
+#[test]
+#[ignore = "F57: known deviation, task L"]
+fn writing_twdr_too_early_sets_twwc() {
+    let mut avr = chip();
+    avr.write_data(TWCR, TWEN);
+    avr.write_data(TWDR, 0x55);
+    assert_eq!(avr.read_data(TWCR) & TWWC, TWWC);
+}
+
+const USICR: u16 = 0x2d;
+const USISR: u16 = 0x2e;
+const USIDR: u16 = 0x2f;
+const THREE_WIRE: u8 = 0x10;
+const TWO_WIRE: u8 = 0x20;
+const USISIF: u8 = 0x80;
+const USIOIF: u8 = 0x40;
+const USIDC: u8 = 0x10;
+
+/// Its data pin is PB0, its clock pin PB2.
+fn attiny85_with_usi() -> Avr {
+    let mut avr = attiny85();
+    avr.add_usi(0, 0, 2);
+    avr
+}
+
+/// DS85 table 15-1, three-wire mode: "The Data Output (DO) pin overrides the corresponding bit in the PORTB
+/// register", and DO is PB1 (table 10-4). Here the bit comes out of PB0, the data input.
+#[test]
+#[ignore = "F58: known deviation, task L"]
+fn three_wire_mode_puts_its_data_on_pb1() {
+    let mut avr = attiny85_with_usi();
+    avr.write_data(DDRB_TINY, 2);
+    avr.write_data(USICR, THREE_WIRE);
+    avr.write_data(USIDR, 0x80);
+    assert_eq!(avr.pin_state(0, 1), Some(PinState::High));
+}
+
+/// DS85 table 15-1, both USIWM bits 0: "Port pins operates as normal." In no mode does the unit write PORTB.
+#[test]
+#[ignore = "F59: known deviation, task L"]
+fn usidr_does_not_change_portb() {
+    let mut avr = attiny85_with_usi();
+    avr.write_data(USIDR, 0x80);
+    assert_eq!(avr.read_data(PORTB_TINY), 0);
+}
+
+/// DS85 15.3.4: a START is SDA going low while SCL is high. Here SCL going high while SDA is low is one too,
+/// so every 0 that a master sends sets the flag.
+#[test]
+#[ignore = "F60: known deviation, task L"]
+fn a_clock_edge_with_the_data_low_is_no_start() {
+    let mut avr = attiny85_with_usi();
+    avr.write_data(DDRB_TINY, 5);
+    avr.write_data(USICR, TWO_WIRE);
+    avr.write_data(PORTB_TINY, 4); // SCL goes high, SDA is low
+    assert_eq!(avr.read_data(USISR) & USISIF, 0);
+}
+
+/// DS85 15.5.3, USISIF: "When two-wire mode is selected, the USISIF Flag is set (to one) when a start condition
+/// has been detected." Here only the own output is looked at, so no slave can work. Goes with D3.
+#[test]
+#[ignore = "F61: known deviation, task L"]
+fn the_usi_sees_a_start_from_outside() {
+    let mut avr = attiny85_with_usi();
+    avr.write_data(USICR, TWO_WIRE);
+    avr.set_pin(0, 0, true);
+    avr.set_pin(0, 2, true);
+    avr.set_pin(0, 0, false);
+    assert_eq!(avr.read_data(USISR) & USISIF, USISIF);
+}
+
+/// DS85 15.5.3, USIOIF: "The flag will only be cleared if a one is written to the USIOIF bit."
+#[test]
+#[ignore = "F62: known deviation, task L"]
+fn serving_the_usi_overflow_interrupt_leaves_its_flag() {
+    let mut avr = attiny85_with_usi();
+    avr.cpu.data[SREG] = GLOBAL_INTERRUPTS;
+    avr.write_data(USICR, TWO_WIRE | 0x40); // USIOIE
+    avr.write_data(USISR, 15);
+    avr.write_data(USICR, TWO_WIRE | 0x43); // one strobe
+    run(&mut avr, 10);
+    assert!(interrupted(&avr));
+    assert_eq!(avr.read_data(USISR) & USIOIF, USIOIF);
+}
+
+/// DS85 15.5.3, USIDC: it "is logical one when bit 7 in the USI Data Register differs from the physical pin
+/// value". Here bit 7 of PORTB is looked at, a pin that is not there.
+#[test]
+#[ignore = "F63: known deviation, task L"]
+fn usidc_shows_that_somebody_holds_the_data_line() {
+    let mut avr = attiny85_with_usi();
+    avr.write_data(USICR, TWO_WIRE);
+    avr.set_pin(0, 0, false);
+    avr.write_data(USIDR, 0x80);
+    assert_eq!(avr.read_data(USISR) & USIDC, USIDC);
 }
