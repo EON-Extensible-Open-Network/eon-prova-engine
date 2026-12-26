@@ -35,6 +35,7 @@
 mod atmega328p;
 mod circuit;
 mod library;
+mod parts;
 mod simulation;
 mod uart;
 mod uno;
@@ -46,10 +47,11 @@ pub use eon_prova_kernel as kernel;
 
 pub use circuit::{AttrValue, Circuit, LoadError, Notice, PartSpec, ProgramProblem};
 pub use eon_prova_kernel::{
-    ControlValue, Diagnostic, Edge, Fault, FrameMark, InputError, InputEvent, Level, Limits,
-    Options, PartIx, PinRef, ProbeError, ProbeId, Raised, RunStatus, SerialByte, Severity,
-    TraceMode, Work,
+    ControlValue, Diagnostic, Edge, ElementReading, Fault, FrameMark, Held, InputError, InputEvent,
+    Level, Limits, NetIx, Options, PartIx, PinRef, ProbeError, ProbeId, Raised, RunStatus,
+    SerialByte, Severity, TraceMode, Work,
 };
 pub use eon_prova_time::{Clock, Freq, SimTime, Span};
 pub use library::{Build, Builder, PartLibrary};
-pub use simulation::{Control, Simulation, StreamId};
+pub use parts::{model_card, ModelCard, Validation};
+pub use simulation::{Control, PinReading, Simulation, StreamId};

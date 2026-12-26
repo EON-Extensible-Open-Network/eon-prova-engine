@@ -1,0 +1,63 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 EON contributors
+
+//! `led`: pins `A` and `C`, attributes `color` and `light_color`. Its current is element 0, positive from
+//! `A` to `C`; the light follows the ampere-seconds of it.
+
+use super::{ModelCard, Validation};
+use crate::kernel::{Conductor, Junction};
+use crate::{Builder, LoadError};
+
+/// More than this as a mean between two view closings is reported.
+const MOST_AMPS: f64 = 0.02;
+const EMISSION: f64 = 2.0;
+const OHMS: f64 = 12.0;
+
+pub(super) const CARD: ModelCard = ModelCard {
+    equations: "i = Is * (exp(vj / (n * Vt)) - 1), v = vj + i * Rs, Vt = k * 300.15 K / q",
+    units: "V, A, ohm",
+    assumptions: "27 degrees C; the light is proportional to the mean current",
+    valid_range: "forward currents from 1 uA to about 100 mA",
+    not_modelled: "temperature, capacitance, reverse breakdown, spread between parts, damage",
+    parameters: &[
+        ("forward voltage at 20 mA, red", "2.0 V", "estimated"),
+        ("forward voltage at 20 mA, yellow", "2.1 V", "estimated"),
+        ("forward voltage at 20 mA, green", "2.2 V", "estimated"),
+        (
+            "forward voltage at 20 mA, blue and white",
+            "3.0 V",
+            "estimated",
+        ),
+        ("n", "2", "estimated"),
+        (
+            "Rs",
+            "12 ohm",
+            "estimated: with it a red LED has 1.9 V at 12.7 mA, as in design 14 (a)",
+        ),
+        ("Is", "from the forward voltage, n and Rs", "estimated"),
+        ("maximum mean current", "20 mA", "estimated"),
+    ],
+    validation: Validation::Ngspice { tolerance: "1e-4" },
+};
+
+pub(crate) fn build(part: &mut Builder<'_>) -> Result<(), LoadError> {
+    let color = part.choice("color", &["red", "yellow", "green", "blue", "white"])?;
+    // Only changes how it is drawn.
+    part.text("light_color", "")?;
+    // The junction current that leaves 20 mA * Rs less than the forward voltage, at 20 mA.
+    let saturation = match color {
+        "yellow" => 4.8476e-18,
+        "green" => 7.0143e-19,
+        "blue" | "white" => 1.3478e-25,
+        _ => 3.3502e-17,
+    };
+    let junction = Junction {
+        saturation,
+        emission: EMISSION,
+        ohms: OHMS,
+        breakdown: None,
+    };
+    let what = Conductor::Junction(junction);
+    part.add_element(["A", "C"], what, Some(MOST_AMPS));
+    Ok(())
+}

@@ -6,11 +6,12 @@
 use crate::library::{Assembly, Builder, Names};
 use crate::{Circuit, LoadError, Notice, PartLibrary, ProgramProblem};
 use eon_prova_kernel::{
-    ControlValue, Edge, FrameMark, InputError, InputEvent, Kernel, Options, PartIx, PinRef,
-    ProbeError, ProbeId, Raised, RunStatus, SerialByte, Work,
+    ControlValue, Edge, ElementReading, FrameMark, Held, InputError, InputEvent, Kernel, NetIx,
+    Options, PartIx, PinRef, PinRole, PinSpec, ProbeError, ProbeId, Raised, RunStatus, SerialByte,
+    Work,
 };
 use eon_prova_time::SimTime;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// Something a person can move, or a serial port that takes bytes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -28,10 +29,22 @@ pub enum StreamId {
     Probe(ProbeId),
 }
 
+/// The net of a pin as it stands.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct PinReading {
+    /// Equal for pins that are one net.
+    pub net: NetIx,
+    pub volts: f64,
+    /// How much the voltage can be trusted: a net that nothing holds has `Held::Not`.
+    pub held: Held,
+}
+
 /// A circuit while it is simulated.
 pub struct Simulation {
     kernel: Kernel,
     names: Names,
+    /// The pins of the nets that a board's header is on.
+    headers: BTreeMap<NetIx, Vec<PinRef>>,
 }
 
 impl Simulation {
@@ -66,10 +79,18 @@ impl Simulation {
         }
         let mut assembly = Assembly::default();
         assembly.netlist.wires.clone_from(&circuit.connections);
+        let mut notices = Vec::new();
         for spec in &circuit.parts {
             let letter = |b: u8| b.is_ascii_alphanumeric() || matches!(b, b'_' | b'-');
             if !(1..=64).contains(&spec.id.len()) || !spec.id.bytes().all(letter) {
                 return Err(LoadError::PartId(spec.id.clone()));
+            }
+            if spec.kind == "unsupported" {
+                notices.push(Notice::Unsupported {
+                    part: spec.id.clone(),
+                });
+                unsupported(&mut assembly, &spec.id, &circuit.connections);
+                continue;
             }
             let build = library
                 .get(&spec.kind)
@@ -88,12 +109,20 @@ impl Simulation {
         if let Some((part, _)) = programs.pop_first() {
             return Err(wrong_program(part, ProgramProblem::NoChip));
         }
+        let wires = if assembly.names.boards.is_empty() {
+            Vec::new()
+        } else {
+            assembly.netlist.wires.clone()
+        };
         let kernel = Kernel::new(assembly.netlist, options)?;
+        let headers = headers(&kernel, &assembly.names.boards, wires);
         let simulation = Simulation {
             kernel,
             names: assembly.names,
+            headers,
         };
-        Ok((simulation, assembly.notices))
+        notices.append(&mut assembly.notices);
+        Ok((simulation, notices))
     }
 
     /// Runs up to and including `end`, or until the work is spent. Where it is cut never changes a result.
@@ -128,6 +157,58 @@ impl Simulation {
     }
 
     // What a host can see. None of it changes anything in the circuit.
+
+    /// The net of a pin and its voltage, by the names of the project. `None`: there is no such pin.
+    pub fn pin(&self, pin: &PinRef) -> Option<PinReading> {
+        let (part, number) = self.place(pin)?;
+        let net = self.kernel.net(part, number)?;
+        let reading = self.kernel.net_volts(net);
+        Some(PinReading {
+            net,
+            volts: reading.volts,
+            held: reading.held,
+        })
+    }
+
+    /// Amperes from the part into the net at this pin.
+    ///
+    /// A pin of a board's header carries what the board sends through it: for a signal, what the chips
+    /// behind it give, and for `GND`, `5V` and `3.3V` what comes back from everything else on the net. The
+    /// pins of one of these rails are one piece of metal, so each answers with the total. `None`: there is
+    /// no such pin, or several supplies share the current in a way that ideal ones do not know.
+    pub fn pin_amps(&self, pin: &PinRef) -> Option<f64> {
+        let (part, number) = self.place(pin)?;
+        if !self.names.boards.contains(&pin.part) {
+            return self.kernel.pin_amps(part, number);
+        }
+        let net = self.kernel.net(part, number)?;
+        let members = self.headers.get(&net).map_or(&[][..], Vec::as_slice);
+        let rail = self.names.rails.contains(pin);
+        let counted = members.iter().filter(|member| {
+            let own = board_of(&member.part) == pin.part;
+            // Of the board's own only what its chips drive counts, not their supplies.
+            let driven =
+                own && !self.names.rails.contains(member) && !self.names.supplies.contains(member);
+            driven || rail && !own
+        });
+        let mut sum = 0.0;
+        for member in counted {
+            let (part, number) = self.place(member)?;
+            sum += self.kernel.pin_amps(part, number)?;
+        }
+        Some(if rail { 0.0 - sum } else { sum })
+    }
+
+    /// The current through an element of a part, its ampere-seconds since the start and the time they
+    /// belong to. A `resistor` and an `led` have element 0.
+    pub fn element(&self, part: &str, number: u16) -> Option<ElementReading> {
+        self.kernel.element(self.kernel.part(part)?, number)
+    }
+
+    fn place(&self, pin: &PinRef) -> Option<(PartIx, u16)> {
+        let part = self.kernel.part(&pin.part)?;
+        Some((part, self.kernel.pin(part, &pin.pin)?))
+    }
 
     /// Appends every view that has changed in a closing after `since` ([`Kernel::frame`]).
     pub fn frame(&self, since: FrameMark, out: &mut Vec<u8>) -> FrameMark {
@@ -216,8 +297,53 @@ impl Simulation {
         Some(Simulation {
             kernel: self.kernel.try_clone()?,
             names: self.names.clone(),
+            headers: self.headers.clone(),
         })
     }
+}
+
+/// The id of the part of the project that a part of the kernel belongs to.
+fn board_of(id: &str) -> &str {
+    id.split('/').next().unwrap_or(id)
+}
+
+/// Every pin that a wire names, on the nets that have a board's header. Pins that no wire names carry
+/// nothing: what is inside the parts built in so far joins no pins with an element.
+fn headers(
+    kernel: &Kernel,
+    boards: &BTreeSet<String>,
+    wires: Vec<(PinRef, PinRef)>,
+) -> BTreeMap<NetIx, Vec<PinRef>> {
+    let pins: BTreeSet<PinRef> = wires.into_iter().flat_map(|(a, b)| [a, b]).collect();
+    let net = |pin: &PinRef| {
+        let part = kernel.part(&pin.part)?;
+        kernel.net(part, kernel.pin(part, &pin.pin)?)
+    };
+    let header = pins.iter().filter(|pin| boards.contains(&pin.part));
+    let mut nets: BTreeMap<NetIx, Vec<PinRef>> =
+        header.filter_map(net).map(|n| (n, Vec::new())).collect();
+    for pin in pins {
+        if let Some(members) = net(&pin).and_then(|n| nets.get_mut(&n)) {
+            members.push(pin);
+        }
+    }
+    nets
+}
+
+/// A part that nobody knows: the pins that wires name, and nothing inside.
+fn unsupported(assembly: &mut Assembly, id: &str, connections: &[(PinRef, PinRef)]) {
+    let ends = connections.iter().flat_map(|(a, b)| [a, b]);
+    let names: BTreeSet<&str> = ends
+        .filter(|p| p.part == id)
+        .map(|p| p.pin.as_str())
+        .collect();
+    let pins = names.into_iter().map(|name| PinSpec {
+        name: name.into(),
+        role: PinRole::Io,
+        sense: None,
+    });
+    let part = eon_prova_kernel::PartSpec::metal(id, pins.collect(), Vec::new());
+    assembly.netlist.parts.push(part);
 }
 
 fn wrong_program(part: &str, problem: ProgramProblem) -> LoadError {

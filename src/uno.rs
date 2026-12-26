@@ -45,6 +45,13 @@ pub(crate) fn build(board: &mut Builder<'_>) -> Result<(), LoadError> {
         same(&header, &["A4", "A4.2"]),
         same(&header, &["A5", "A5.2"]),
     ];
+    let rail = |pin: &PinSpec| matches!(pin.role, PinRole::Rail(_));
+    let rails: Vec<String> = header
+        .iter()
+        .filter(|p| rail(p))
+        .map(|p| p.name.clone())
+        .collect();
+    board.rails(rails);
     board.add(PartSpec::metal(board.id(), header, joins));
 
     board.add_atmega328p("mcu")?;
@@ -67,8 +74,7 @@ pub(crate) fn build(board: &mut Builder<'_>) -> Result<(), LoadError> {
     let pins = vec![metal("RESET", PinRole::Io)];
     add("reset", pins, Box::new(Reset), vec![0.0]);
     for part in ["mcu", "usb", "l", "reset"] {
-        board.wire((part, "VCC"), ("", "5V"));
-        board.wire((part, "GND"), ("", "GND.1"));
+        board.power(part, "5V", "GND.1");
     }
     board.wire(("usb", "TXD"), ("", "0"));
     board.wire(("usb", "RXD"), ("", "1"));

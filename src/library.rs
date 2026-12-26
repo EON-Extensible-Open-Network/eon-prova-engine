@@ -4,11 +4,12 @@
 //! From a part of the project to parts of the kernel (docs/architecture.md, sections 4.5 and 5.1).
 
 use crate::atmega328p::{Atmega328p, EEPROM_BYTES, FLASH_BYTES};
+use crate::parts::{breadboard, led, resistor};
 use crate::{uno, AttrValue, LoadError, Notice, PartSpec, ProgramProblem};
 use eon_prova_firmware::{Image, Target};
-use eon_prova_kernel::{BaudLink, Core, Netlist, PinRef};
+use eon_prova_kernel::{BaudLink, Conductor, Core, ElementSpec, Netlist, PinRef, PinRole, PinSpec};
 use eon_prova_time::Freq;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 /// Adds the parts of one type to the circuit.
 pub type Build = fn(&mut Builder<'_>) -> Result<(), LoadError>;
@@ -20,11 +21,17 @@ pub struct PartLibrary {
 }
 
 impl PartLibrary {
-    /// Boards and chips that come with the engine: `arduino-uno-r3` and `atmega328p`.
+    /// What comes with the engine: `arduino-uno-r3`, `atmega328p`, `resistor`, `led`, `breadboard-half`,
+    /// `breadboard-full` and `breadboard-mini`.
     pub fn standard() -> PartLibrary {
         let mut library = PartLibrary::default();
         library.add("arduino-uno-r3", uno::build);
         library.add("atmega328p", |chip| chip.add_atmega328p(""));
+        library.add("resistor", resistor::build);
+        library.add("led", led::build);
+        library.add("breadboard-half", breadboard::half);
+        library.add("breadboard-full", breadboard::full);
+        library.add("breadboard-mini", breadboard::mini);
         library
     }
 
@@ -45,6 +52,12 @@ pub(crate) struct Names {
     pub pins: BTreeMap<PinRef, PinRef>,
     /// Part and control.
     pub controls: BTreeMap<(String, String), (String, u8)>,
+    /// Parts whose pins are headers of a board.
+    pub boards: BTreeSet<String>,
+    /// Header pins of a board that are rails.
+    pub rails: BTreeSet<PinRef>,
+    /// Supply and ground pins of the parts on a board.
+    pub supplies: BTreeSet<PinRef>,
     /// The serial port that a monitor shows.
     pub monitors: BTreeMap<String, (String, u8)>,
 }
@@ -199,6 +212,35 @@ impl<'a> Builder<'a> {
         self.add(part);
     }
 
+    /// The part itself, as metal: `joins` lists the pins, by their number here, that are one piece.
+    pub fn add_metal(&mut self, pins: Vec<String>, joins: Vec<Vec<u16>>) {
+        let pins = pins.into_iter().map(|name| PinSpec {
+            name,
+            role: PinRole::Io,
+            sense: None,
+        });
+        let part = eon_prova_kernel::PartSpec::metal(self.id(), pins.collect(), joins);
+        self.add(part);
+    }
+
+    /// The part itself, as one element between two pins: a resistor, a junction, a switch or a source.
+    /// The first pin is the anode or plus. It is element 0 of the part.
+    pub fn add_element(&mut self, pins: [&str; 2], what: Conductor, most_amps: Option<f64>) {
+        let pins = pins.map(|name| PinSpec {
+            name: name.into(),
+            role: PinRole::Io,
+            sense: None,
+        });
+        let element = ElementSpec {
+            a: 0,
+            b: 1,
+            what,
+            most_amps,
+        };
+        let part = eon_prova_kernel::PartSpec::metal(self.id(), pins.into(), Vec::new());
+        self.add(part.elements(vec![element]));
+    }
+
     /// The chip with the program of this part. It reads the attributes `clock_hz` and `clock_ppm`.
     pub(crate) fn add_atmega328p(&mut self, name: &str) -> Result<(), LoadError> {
         let hz = self.number("clock_hz", 16e6, 32e3, 32e6)?;
@@ -227,7 +269,10 @@ impl<'a> Builder<'a> {
             flash = words.map(|&word| u16::from_le_bytes(word)).collect();
         }
         let chip = Atmega328p::new(&flash, eeprom, hz as u32, freq);
-        self.add_core(name, Box::new(chip));
+        let part = eon_prova_kernel::PartSpec::core(&self.inner(name), Box::new(chip));
+        self.into.cores += 1;
+        // The absolute maximum of one I/O pin (datasheet, "Absolute Maximum Ratings").
+        self.add(part.most_amps(0.04));
         Ok(())
     }
 
@@ -250,9 +295,27 @@ impl<'a> Builder<'a> {
 
     /// Joins a pin of the part itself to one of an inner part, and a probe of the first is one of the second.
     pub fn show(&mut self, outside: &str, part: &str, inside: &str) {
+        self.into.names.boards.insert(self.spec.id.clone());
         self.wire(("", outside), (part, inside));
         let (outside, inside) = (self.pin(("", outside)), self.pin((part, inside)));
         self.into.names.pins.insert(outside, inside);
+    }
+
+    /// These headers of the part itself are rails.
+    pub(crate) fn rails(&mut self, names: impl IntoIterator<Item = String>) {
+        for name in names {
+            let pin = self.pin(("", &name));
+            self.into.names.rails.insert(pin);
+        }
+    }
+
+    /// Joins `VCC` and `GND` of an inner part to these headers of the part itself.
+    pub(crate) fn power(&mut self, part: &str, supply: &str, ground: &str) {
+        for (inside, header) in [("VCC", supply), ("GND", ground)] {
+            self.wire((part, inside), ("", header));
+            let pin = self.pin((part, inside));
+            self.into.names.supplies.insert(pin);
+        }
     }
 
     /// Tells a control how long a bit of a serial port is ([`BaudLink`]).

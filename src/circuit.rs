@@ -68,6 +68,8 @@ impl From<&str> for AttrValue {
 pub enum Notice {
     /// The type of the part does not know this attribute.
     UnknownAttribute { part: String, name: String },
+    /// A part of type `unsupported`: its wires stay, and nothing else of it is there.
+    Unsupported { part: String },
 }
 
 /// Why a circuit cannot be simulated, and where.
