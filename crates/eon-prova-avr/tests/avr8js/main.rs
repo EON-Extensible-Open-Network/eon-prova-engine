@@ -7,6 +7,7 @@
 #![allow(clippy::doc_markdown, reason = "the names are those of the original")]
 
 mod adc;
+mod clock;
 mod cpu;
 mod eeprom;
 mod gpio;
