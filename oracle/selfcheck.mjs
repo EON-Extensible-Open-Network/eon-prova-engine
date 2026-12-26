@@ -173,15 +173,54 @@ test('no register depends on the order the peripherals are made in', () => {
   assert.deepEqual(shared, [['write 0x3b', ['portB', 'portC', 'portD']]]);
 });
 
-test('a patch that does not fit is refused', () => {
-  const [patch] = patchList();
-  const [file] = parsePatch(patch.text);
-  const lines = Array(file.hunks[0].start - 1).fill('').concat(file.hunks[0].before);
-  assert.ok(applyHunks(lines.join('\n'), file.hunks).includes('while ('));
-  lines[file.hunks[0].start] += ' ';
-  assert.throws(() => applyHunks(lines.join('\n'), file.hunks), /does not apply/);
-  assert.throws(() => applyHunks(['', ...lines].join('\n'), file.hunks), /does not apply/);
+// A source with each hunk's old lines where the hunk says they are, and the same
+// source as it must look once every hunk is applied.
+function sourceFor(hunks) {
+  const source = [];
+  const expected = [];
+  let filled = 0;
+  const fill = () => {
+    const line = `filler ${filled++}`;
+    source.push(line);
+    expected.push(line);
+  };
+  for (const h of hunks) {
+    assert.ok(source.length <= h.start - 1, `hunk at line ${h.start} overlaps the one before`);
+    while (source.length < h.start - 1) fill();
+    source.push(...h.before);
+    expected.push(...h.after);
+  }
+  fill();
+  return { source, expected };
+}
+
+test('a patch that does not fit is refused', async (t) => {
+  const patches = patchList();
+  assert.ok(patches.length > 0);
+  for (const patch of patches) {
+    for (const file of parsePatch(patch.text)) {
+      await t.test(`${patch.name} ${file.path}`, () => {
+        const { hunks } = file;
+        const { source, expected } = sourceFor(hunks);
+        const refused = (lines, some = hunks) =>
+          assert.throws(() => applyHunks(lines.join('\n'), some), /does not apply/);
+        assert.equal(applyHunks(source.join('\n'), hunks), expected.join('\n'));
+        refused(['one more', ...source]);
+        for (const h of hunks) {
+          h.before.forEach((line, i) => {
+            const changed = [...source];
+            changed[h.start - 1 + i] = line.slice(0, -1) + (line.endsWith('x') ? 'y' : 'x');
+            refused(changed);
+          });
+          refused(['one more', ...source], [h]);
+        }
+        const last = hunks.at(-1);
+        refused(source.slice(0, last.start - 1 + last.before.length - 1));
+      });
+    }
+  }
   assert.throws(() => parsePatch('nothing'), /no hunk/);
+  assert.throws(() => parsePatch('+++ b/f\n@@ -1,2 +1,2 @@\n a'), /truncated hunk/);
 });
 
 test('stimulus shorthands expand in cycle order', () => {
