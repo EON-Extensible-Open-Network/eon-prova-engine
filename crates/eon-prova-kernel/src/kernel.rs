@@ -75,7 +75,8 @@ pub struct Options {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum RunStatus {
     Reached,
-    /// The work is spent. Everything up to this instant is done; the next call goes on from there.
+    /// The work is spent. Everything up to this instant is done; the next call goes on from there. At
+    /// the very start it is 0, and then not even the first instant is done.
     Budget(SimTime),
     /// A chip has stopped at a breakpoint. Everything up to this instant is done.
     Paused(SimTime),
@@ -175,7 +176,7 @@ struct Probe {
 }
 
 /// A circuit while it is simulated. Plain data: [`Kernel::try_clone`] gives a second one that goes on in
-/// the same way.
+/// the same way, and a host may move it to another thread.
 pub struct Kernel {
     cores: Vec<Box<dyn Core>>,
     state: State,
@@ -290,7 +291,8 @@ impl Kernel {
             let fronts = state.groups.iter().map(Group::front);
             state.front = fronts.fold(target.after(TICK), SimTime::min);
             if state.front > closing {
-                work.take(1 + state.groups.len() as u64);
+                let looked_at = state.groups.iter().map(|g| 1 + g.floating.len() as u64);
+                work.take(1 + looked_at.sum::<u64>());
                 state.close(closing);
             }
             state.commit();

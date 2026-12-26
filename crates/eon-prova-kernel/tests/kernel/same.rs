@@ -171,12 +171,14 @@ fn random_circuits_run_as_one_group_give_the_same_trace() {
 
 #[test]
 fn a_copy_goes_on_in_the_same_way() {
+    fn can_move_to_another_thread(_: &impl Send) {}
     let mut random = Random(8);
     let mut kernel = Kernel::new(boards(&mut random), &options(false)).unwrap();
     // Somewhere in the middle, with things planned and a log that is not empty.
     let status = kernel.run_until(END, Work::new(12_345));
     assert!(matches!(status, RunStatus::Budget(_)));
     let mut copy = kernel.try_clone().unwrap();
+    can_move_to_another_thread(&copy);
     kernel.run_until(END, Work::new(u64::MAX));
     assert_ne!(copy.trace_hash(), kernel.trace_hash());
     copy.run_until(END, Work::new(u64::MAX));
