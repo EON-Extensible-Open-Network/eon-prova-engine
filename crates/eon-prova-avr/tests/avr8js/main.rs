@@ -6,6 +6,7 @@
 #![allow(clippy::panic, reason = "tests, and their helpers")]
 #![allow(clippy::doc_markdown, reason = "the names are those of the original")]
 
+mod adc;
 mod cpu;
 mod gpio;
 mod instruction;
