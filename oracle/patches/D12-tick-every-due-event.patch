@@ -1,0 +1,25 @@
+D12 (docs/architecture.md, section 4.3): CPU.tick() fires at most one due clock
+event per instruction, so ticks that change nothing visible delay the ones that
+do as soon as two or more timers run. Every due event fires here. The rest of
+tick(), the interrupt check after the events, is unchanged.
+
+Applies to avr8js 0.21.1, dist/cjs, on a copy under oracle/build/.
+
+SPDX-License-Identifier: MIT
+SPDX-FileCopyrightText: Uri Shaked and contributors (context lines)
+SPDX-FileCopyrightText: 2026 EON contributors
+--- a/cjs/cpu/cpu.js
++++ b/cjs/cpu/cpu.js
+@@ -196,10 +196,10 @@
+     tick() {
+-        const { nextClockEvent } = this;
+-        if (nextClockEvent && nextClockEvent.cycles <= this.cycles) {
++        let nextClockEvent;
++        while ((nextClockEvent = this.nextClockEvent) && nextClockEvent.cycles <= this.cycles) {
+             nextClockEvent.callback();
+             this.nextClockEvent = nextClockEvent.next;
+             if (this.clockEventPool.length < 10) {
+                 this.clockEventPool.push(nextClockEvent);
+             }
+         }
+         const { nextInterrupt } = this;
