@@ -1,0 +1,9 @@
+{
+  "cycles": 2400000,
+  "events": [
+    { "at": 0, "pin": "D10", "level": 1 },
+    { "at": 100000, "pin": "D10", "uart": "+READY v2\n", "bit": 833 },
+    { "at": 600000, "rx": "AT+NAME?\n", "gap": 20000 },
+    { "at": 1100000, "pin": "D10", "uart": "+NAME:prova\n", "bit": 833, "gap": 200 }
+  ]
+}

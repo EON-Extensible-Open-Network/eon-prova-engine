@@ -1,0 +1,9 @@
+{
+  "cycles": 4000000,
+  "events": [
+    { "at": 40000, "rx": "led on\nadd 1234 -56\n", "gap": 1700 },
+    { "at": 700000, "rx": "rand\n", "gap": 1700 },
+    { "at": 1100000, "rx": "pi\nhello eon\n", "gap": 1400 },
+    { "at": 2600000, "rx": "led off\nadd 7 8\n", "gap": 3000 }
+  ]
+}

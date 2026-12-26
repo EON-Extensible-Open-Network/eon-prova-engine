@@ -1,0 +1,10 @@
+{
+  "cycles": 250000,
+  "events": [],
+  "twi": {
+    "devices": [
+      { "address": 60, "registers": [9, 8, 7, 6, 5, 4, 3, 2, 1] },
+      { "address": 41, "registers": [1, 2, 3], "writeLimit": 0 }
+    ]
+  }
+}

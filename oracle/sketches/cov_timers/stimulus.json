@@ -1,0 +1,9 @@
+{
+  "cycles": 3600000,
+  "events": [
+    {"at": 0, "pin": "D4", "level": 0},
+    {"at": 0, "pin": "D5", "level": 0},
+    {"at": 100, "pin": "D4", "level": 1, "repeat": {"every": 1900, "count": 2000}},
+    {"at": 133, "pin": "D5", "level": 1, "repeat": {"every": 2300, "count": 1700}}
+  ]
+}

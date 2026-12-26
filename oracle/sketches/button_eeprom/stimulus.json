@@ -1,0 +1,19 @@
+{
+  "cycles": 4000000,
+  "events": [
+    { "at": 0, "pin": "D4", "level": 1 },
+    { "at": 0, "pin": "D2", "level": 1 },
+    { "at": 300000, "pin": "D4", "level": 0, "repeat": { "every": 900, "count": 5 } },
+    { "at": 500000, "pin": "D4", "level": 1 },
+    { "at": 800000, "pin": "D4", "level": 0 },
+    { "at": 1100000, "pin": "D4", "level": 1 },
+    { "at": 1400000, "pin": "D4", "level": 0 },
+    { "at": 1450000, "pin": "D4", "level": 1 },
+    { "at": 1800000, "pin": "D4", "level": 0 },
+    { "at": 2100000, "pin": "D4", "level": 1 },
+    { "at": 2600000, "pin": "D2", "level": 0 },
+    { "at": 2700000, "pin": "D2", "level": 1 },
+    { "at": 3200000, "pin": "D4", "level": 0 },
+    { "at": 3500000, "pin": "D4", "level": 1 }
+  ]
+}

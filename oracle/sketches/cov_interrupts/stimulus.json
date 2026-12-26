@@ -1,0 +1,15 @@
+{
+  "cycles": 1500000,
+  "events": [
+    {"at": 0, "pin": "D2", "level": 1},
+    {"at": 0, "pin": "D3", "level": 1},
+    {"at": 0, "pin": "D7", "level": 1},
+    {"at": 0, "pin": "A1", "level": 1},
+    {"at": 0, "pin": "D12", "level": 1},
+    {"at": 2000, "pin": "D2", "level": 0, "repeat": {"every": 2900, "count": 300}},
+    {"at": 3100, "pin": "D3", "level": 0, "repeat": {"every": 4700, "count": 190}},
+    {"at": 4400, "pin": "A1", "level": 0, "repeat": {"every": 5300, "count": 170}},
+    {"at": 5200, "pin": "D12", "level": 0, "repeat": {"every": 6100, "count": 150}},
+    {"at": 6300, "pin": "D7", "level": 0, "repeat": {"every": 7900, "count": 110}}
+  ]
+}

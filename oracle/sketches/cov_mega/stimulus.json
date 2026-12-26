@@ -1,0 +1,1 @@
+{ "board": "mega", "cycles": 20000, "linkerFlags": "-Wl,--section-start=.eontable=0x2fffa,--section-start=.eonhigh=0x30100", "events": [] }
