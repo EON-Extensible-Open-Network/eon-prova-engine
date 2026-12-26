@@ -89,8 +89,8 @@ Only what the core ships; nothing is copied into this repository.
   (`node_modules` is never written; a patch that does not fit exactly stops the
   run). `D12`: `tick()` fires every due clock event, not at most one.
 
-Which one a port is compared with is for the engine's author to say. What
-differs between them, run side by side to the same cycle (`node variants.mjs`):
+`eon-prova-avr` has the corrections too, so its tests compare it with `patched`.
+What differs between the two, run side by side to the same cycle (`node variants.mjs`):
 
 <!-- variants:begin -->
 | Sketch | First instruction that differs | Pin changes moved | Furthest (cycles) | Pin changes with another value | Pin changes more or fewer |

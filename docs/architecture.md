@@ -317,7 +317,7 @@ calling the kernel for every pin access (the same as a limit, but slower and re-
 | `writeHooks[addr] = fn(value, old, addr, mask) → bool` | a table address → `HookId` (u8), a `match` in one function | `true` means "do not store the raw value"; `mask` carries SBI/CBI; the hook of the last constructor wins |
 | `readHooks` | the same, only for addresses ≥ 32 | reading TCNT brings the timer up to date |
 | `addClockEvent(callback, cycles)` | `add_event(Event, cycles)` with an `enum Event` instead of a closure | at least 1 cycle ahead; sorted by due cycle; **equal cycles: newest first**; `clear` removes the first match |
-| `tick()` after each instruction | the same | **at most one event per instruction**, fired after it, before the interrupt check; the entry leaves the queue *after* its callback, so a watchdog reset does not lose the other events |
+| `tick()` after each instruction | the same, but for D12 | after the instruction and before the interrupt check, **every event that is due**, in the order of the queue; a watchdog reset among them does not lose the others. An event can add another only for a later cycle, so a tick fires at most what the queue held. It pauses at a two-wire question and does the rest after the answer, before the interrupt |
 | `AVRIOPort` listeners `(value, old)` | the port appends to a change list; tests read the list | called on a change of value **or** DDR; PORT bits of inputs included (pull-ups) |
 | `setPin`, `updatePinRegister`, pin-change logic | the same | PINx = outside level on inputs, own value on outputs; INTn and PCINT on the change of that value |
 | timers: one event per timer tick, `timerOverridePin` | the same at first | OCR buffering, TOV rules, all modes |
@@ -352,8 +352,9 @@ validate the port. Slice 1 does that, or finds out.
 
 **Wrapped around it**, in the adapter that implements `Core`: the `Clock` and cycle map; `Drive` per pin from DDR/PORT/override/open drain; and the **wire
 engines** for UART, SPI and I²C, which turn byte actions into pin changes and back. A pin change made by an instruction is stamped with the value of
-`cycles` at the moment the hook runs, as the original's listeners would see it. The wire engines have their own queue, because extra entries in the ported
-one would shift its one-event-per-instruction timing. Their actions carry exact due times and obey the rule of visibility.
+`cycles` at the moment the hook runs, as the original's listeners would see it. The wire engines have their own queue: extra entries in the ported
+one would have shifted its one-event-per-instruction timing. Since D12 is fixed they would not, so this may be simplified. Their actions carry exact due
+times and obey the rule of visibility.
 
 **Known differences from the chip**, found while reading and running the original. Each becomes a fix *after* the port is equal, one commit each, with a
 test from the datasheet:
@@ -371,6 +372,7 @@ test from the datasheet:
 | D9 | UDR has no buffer: "empty" comes when the byte is out | gaps between bytes |
 | D10 | a timer edge is stamped with the end of the instruction | up to 3 cycles of jitter at prescaler 1 |
 | D11 | an output that is shorted still reads its own value | conflicts invisible to the sketch |
+| D12 | `tick()` fires at most one due event per instruction, so the steps of several fast timers delay each other and everything else | **fixed**, as `oracle/patches/D12-*` does in avr8js. 16 of the 25 sketches run differently, and pin changes move by up to 15 cycles (`oracle/README.md`) |
 
 ### 4.4 UART, SPI and I²C: always on the pins, and how fast SPI stays affordable
 **Every bit appears on the net**, so parts, logic analysers and a wrong baud rate work without a second code path. A receiver samples at its own mid-bit

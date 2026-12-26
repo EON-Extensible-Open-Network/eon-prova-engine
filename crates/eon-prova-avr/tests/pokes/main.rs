@@ -2,9 +2,9 @@
 // SPDX-FileCopyrightText: 2026 EON contributors
 
 //! Random reads and writes of the registers of two whole chips, with time, pins, serial bytes, SPI and
-//! two-wire answers in between, do what they do in avr8js 0.21.1. `expected.txt` comes from `record.mjs`
-//! and has one hash per run over all data, PC, cycles, pins and signals after every step. For more runs,
-//! record another file and name it in `EON_PROVA_POKES`.
+//! two-wire answers in between, do what they do in avr8js 0.21.1 with the corrections of `oracle/patches`.
+//! `expected.txt` comes from `record.mjs` and has one hash per run over all data, PC, cycles, pins and
+//! signals after every step. For more runs, record another file and name it in `EON_PROVA_POKES`.
 
 use eon_prova_avr::{
     AdcConfig, AdcInput, AdcReference, Avr, ClockConfig, CompareConfig, EepromConfig,
@@ -296,7 +296,9 @@ fn run(mut avr: Avr, registers: &[u16], seed: u32) -> String {
                 } else {
                     b & 0xffff >> (a >> 4 & 15)
                 });
-                avr.fire_events();
+                while avr.fire_events() {
+                    hear(&mut avr, &mut hash);
+                }
                 hear(&mut avr, &mut hash);
                 avr.serve_interrupt();
             }

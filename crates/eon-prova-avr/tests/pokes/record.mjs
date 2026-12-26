@@ -4,14 +4,14 @@
 // Writes and reads random registers of two whole chips made of avr8js 0.21.1, lets time pass, changes pins
 // and offers serial bytes, and prints one hash per run over everything that can be seen. main.rs does the
 // same with this crate and compares.
-//   node record.mjs <folder with node_modules/avr8js> <runs> > expected.txt
-import { createRequire } from 'node:module';
+//   node record.mjs <oracle folder, after npm ci> <runs> [patched|original] > expected.txt
+// `patched`, the default, is avr8js with the corrections of oracle/patches, which this crate has too.
 import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 
-const [folder, runs] = [process.argv[2], Number(process.argv[3])];
-const require = createRequire(pathToFileURL(resolve(folder, 'package.json')));
-const avr8js = require('avr8js');
+const [folder, runs, variant = 'patched'] = process.argv.slice(2);
+const { loadVariant } = await import(pathToFileURL(resolve(folder, 'lib/variant.mjs')));
+const { avr8js } = loadVariant(variant);
 
 const STEPS = 2000;
 const RAM = 0x100;

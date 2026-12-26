@@ -2,12 +2,14 @@
 // SPDX-FileCopyrightText: 2026 EON contributors
 
 //! Real programs, run beside the records of avr8js 0.21.1 in `oracle/records`: the same state after every
-//! 64 instructions and the same events in the same cycles.
+//! 64 instructions and the same events in the same cycles. The records are those of the variant `patched`,
+//! avr8js with the corrections of `oracle/patches`, which this crate has as well.
 //!
 //! The Arduino programs have to be built first (`oracle/README.md`). Without `oracle/build` only the ones
 //! in the repository are compared, and the output names the others. With it, or with
 //! `EON_PROVA_ORACLE=<folder>`, a program that is missing or not the recorded one is a failure.
-//! For the exact instruction of a difference record the program with `--every 1 --block 1`.
+//! For the exact instruction of a difference record the program with `--variant patched
+//! --every 1 --block 1`.
 
 #![allow(clippy::panic, reason = "a test, and its helpers")]
 
@@ -23,7 +25,7 @@ use record::Record;
 use replay::{hash, wrong_byte, Replay};
 use sha256::sha256;
 
-const VARIANT: &str = "original";
+const VARIANT: &str = "patched";
 
 struct Program {
     name: String,

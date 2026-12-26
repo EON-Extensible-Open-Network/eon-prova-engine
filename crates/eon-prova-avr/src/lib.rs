@@ -64,8 +64,8 @@ pub struct Avr {
     pub clock: Clock,
     pub watchdog: Option<Watchdog>,
     hooks: Hooks,
-    /// [`Avr::run`] has stopped between the events and the interrupt, for an answer from outside.
-    interrupted: bool,
+    /// [`Avr::fire_events`] has stopped at a question and has to go on after the answer.
+    question: bool,
 }
 
 /// The frequency of a chip whose clock nobody has set.
@@ -88,7 +88,7 @@ impl Avr {
             clock: Clock::new(DEFAULT_HZ),
             watchdog: None,
             hooks: Hooks::new(),
-            interrupted: false,
+            question: false,
         }
     }
 
@@ -201,25 +201,46 @@ impl Avr {
         self.cpu.restart();
     }
 
-    /// What happens between two instructions: an event that is due, then an interrupt.
+    /// What happens between two instructions: every event that is due, then an interrupt. It does not wait
+    /// for answers; a host that has any uses [`Avr::run`] or the two halves.
     pub fn tick(&mut self) {
-        self.fire_events();
+        while self.fire_events() {}
         self.serve_interrupt();
     }
 
-    /// The first half of [`Avr::tick`]. True if it has asked something that a host has said it would
-    /// answer ([`Twi::attached`]), and the answer can change which interrupt comes now.
+    /// The first half of [`Avr::tick`]: the events that are due, in the order of their cycles, and of equal
+    /// ones the newest first. It stops with true at one that asks something a host has said it would answer
+    /// ([`Twi::attached`]), because the answer can change which interrupt comes now. So:
+    ///
+    /// ```
+    /// # let mut avr = eon_prova_avr::Avr::atmega328p(&[], 16_000_000);
+    /// # let mut outputs = Vec::new();
+    /// avr.instruction();
+    /// while avr.fire_events() {
+    ///     avr.cpu.take_outputs(&mut outputs); // and answer what they ask
+    /// }
+    /// avr.serve_interrupt();
+    /// ```
+    #[must_use = "true: answer the question and call it again, or the rest comes too late"]
     pub fn fire_events(&mut self) -> bool {
         self.count_clock_edges();
-        let Some(event) = self.cpu.take_due_event() else {
-            return false;
-        };
-        let asks = self.fire(event);
-        self.count_clock_edges();
-        asks
+        self.question = false;
+        // An event that is added meanwhile is due in a later cycle ([`Cpu::add_event`]), and time stands
+        // still here. So nothing can be due but what is in the queue now, and the queue is bounded.
+        for _ in 0..self.cpu.events() {
+            let Some(event) = self.cpu.take_due_event() else {
+                break;
+            };
+            self.question = self.fire(event);
+            self.count_clock_edges();
+            if self.question {
+                break;
+            }
+        }
+        self.question
     }
 
-    /// The second half of [`Avr::tick`].
+    /// The second half of [`Avr::tick`], after [`Avr::fire_events`] has returned false.
     pub fn serve_interrupt(&mut self) {
         if let Some(interrupt) = self.cpu.next_interrupt() {
             self.cpu.interrupt(interrupt.address);
@@ -234,6 +255,7 @@ impl Avr {
         }
     }
 
+    /// True if a host has to answer.
     fn fire(&mut self, event: Event) -> bool {
         let Avr { cpu, ports, .. } = self;
         match event {
@@ -318,20 +340,24 @@ impl Avr {
         self.cpu.look_up();
     }
 
-    /// Runs until `cycles` is reached, or an output waits to be taken. When it stops with a question
-    /// ([`Avr::fire_events`]), answers given before the next call come in time.
+    /// Runs until `cycles` is reached, or an output waits to be taken. It can stop with a question in the
+    /// middle of a [`Avr::tick`] ([`Avr::fire_events`]). Answers given before the next call come in time: that
+    /// one first does the rest of the tick, even if `cycles` is already reached.
     pub fn run(&mut self, cycles: u64) {
-        if self.cpu.outputs().is_empty() && std::mem::take(&mut self.interrupted) {
-            self.serve_interrupt();
+        if self.question && self.cpu.outputs().is_empty() {
+            self.tick_until_question();
         }
         while self.cpu.cycles < cycles && self.cpu.outputs().is_empty() {
             self.instruction();
             if self.cpu.cycles >= self.cpu.wake {
-                self.interrupted = self.fire_events();
-                if !self.interrupted {
-                    self.serve_interrupt();
-                }
+                self.tick_until_question();
             }
+        }
+    }
+
+    fn tick_until_question(&mut self) {
+        if !self.fire_events() {
+            self.serve_interrupt();
         }
     }
 }
