@@ -200,6 +200,16 @@ impl<'a> Builder<'a> {
         }
     }
 
+    /// Says that the colour `given` is simulated as `used`.
+    pub(crate) fn unknown_color(&mut self, given: &str, used: &'static str) {
+        let plain = |c: char| if c.is_control() { '\u{fffd}' } else { c };
+        self.into.notices.push(Notice::UnknownColor {
+            part: self.spec.id.clone(),
+            given: given.chars().take(64).map(plain).collect(),
+            used,
+        });
+    }
+
     // Parts and wires
 
     pub fn add(&mut self, part: eon_prova_kernel::PartSpec) {

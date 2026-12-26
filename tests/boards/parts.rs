@@ -206,9 +206,41 @@ fn an_led_has_the_voltage_of_its_colour_and_conducts_one_way() {
     run(&mut simulation, ms(50));
     assert!(simulation.element("led1", 0).unwrap().amps.abs() < 1e-9);
     assert_eq!(raised(&simulation), []);
+}
 
-    let odd = blink("purple", Some(220.0), HIGH);
-    let refused = Simulation::new(&odd, &library(), &options()).err();
+#[test]
+fn an_odd_colour_is_a_near_one_and_said_so() {
+    let long = format!("\u{1b}[2J{}", "x".repeat(10_000));
+    let shown = format!("\u{fffd}[2J{}", "x".repeat(60));
+    let cases = [
+        ("orange", "yellow", "orange"),
+        ("limegreen", "green", "limegreen"),
+        ("Purple", "blue", "Purple"),
+        ("#ff8800", "red", "#ff8800"),
+        ("", "red", ""),
+        (&long, "red", &shown),
+    ];
+    for (color, used, given) in cases {
+        let circuit = blink(color, Some(220.0), HIGH);
+        let (mut odd, notices) = Simulation::new(&circuit, &library(), &options()).unwrap();
+        let notice = Notice::UnknownColor {
+            part: "led1".into(),
+            given: given.into(),
+            used,
+        };
+        assert_eq!(notices, [notice], "{color}");
+        let mut same = simulation(&blink(used, Some(220.0), HIGH));
+        run(&mut odd, us(10));
+        run(&mut same, us(10));
+        assert_eq!(odd.element("led1", 0), same.element("led1", 0), "{color}");
+    }
+    // The case of a name says nothing.
+    let circuit = blink("Red", Some(220.0), HIGH);
+    let (_, notices) = Simulation::new(&circuit, &library(), &options()).unwrap();
+    assert_eq!(notices, []);
+    let mut number = blink("red", Some(220.0), HIGH);
+    number.parts[2] = PartSpec::new("led1", "led").with("color", 3.0);
+    let refused = Simulation::new(&number, &library(), &options()).err();
     let (part, name) = ("led1".into(), "color".into());
     assert_eq!(refused, Some(LoadError::Attribute { part, name }));
 }

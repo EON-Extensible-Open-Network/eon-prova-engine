@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // SPDX-FileCopyrightText: 2026 EON contributors
 
-//! `led`: pins `A` and `C`, attributes `color` and `light_color`. Its current is element 0, positive from
+//! `led`: pins `A` and `C`, attributes `color` and `light_color`. A colour that has no junction of its own
+//! gets that of a near one and a [`crate::Notice::UnknownColor`]. Its current is element 0, positive from
 //! `A` to `C`; the light follows the ampere-seconds of it.
 
 use super::{ModelCard, Validation};
@@ -40,8 +41,32 @@ pub(super) const CARD: ModelCard = ModelCard {
     validation: Validation::Ngspice { tolerance: "1e-4" },
 };
 
+/// The colour whose junction is taken for this text, and whether it is that colour itself. The project has
+/// any CSS colour, and Wokwi's diagrams do too.
+fn junction_of(text: &str) -> (&'static str, bool) {
+    let name = text.to_ascii_lowercase();
+    for own in ["red", "yellow", "green", "blue", "white"] {
+        if name == own {
+            return (own, true);
+        }
+    }
+    let near = match name.as_str() {
+        "orange" | "amber" | "gold" => "yellow",
+        "lime" | "limegreen" | "lightgreen" | "darkgreen" => "green",
+        "purple" | "violet" | "indigo" | "pink" | "hotpink" | "magenta" | "fuchsia" | "cyan"
+        | "aqua" | "turquoise" | "lightblue" | "deepskyblue" | "navy" => "blue",
+        "warmwhite" | "ivory" => "white",
+        _ => "red",
+    };
+    (near, false)
+}
+
 pub(crate) fn build(part: &mut Builder<'_>) -> Result<(), LoadError> {
-    let color = part.choice("color", &["red", "yellow", "green", "blue", "white"])?;
+    let given = part.text("color", "red")?;
+    let (color, own) = junction_of(given);
+    if !own {
+        part.unknown_color(given, color);
+    }
     // Only changes how it is drawn.
     part.text("light_color", "")?;
     // The junction current that leaves 20 mA * Rs less than the forward voltage, at 20 mA.

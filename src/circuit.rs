@@ -70,6 +70,13 @@ pub enum Notice {
     UnknownAttribute { part: String, name: String },
     /// A part of type `unsupported`: its wires stay, and nothing else of it is there.
     Unsupported { part: String },
+    /// An LED of a colour that has no junction of its own, simulated as `used`. `given` is the text of the
+    /// project, at most 64 characters of it, control characters replaced by U+FFFD.
+    UnknownColor {
+        part: String,
+        given: String,
+        used: &'static str,
+    },
 }
 
 /// Why a circuit cannot be simulated, and where.
