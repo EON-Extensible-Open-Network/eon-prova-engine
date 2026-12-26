@@ -38,6 +38,7 @@ const RXC: u8 = 0x80; // UCSRA: receive complete
 const TXC: u8 = 0x40; // UCSRA: transmit complete
 const UDRE: u8 = 0x20; // UCSRA: data register empty
 const FE: u8 = 0x10; // UCSRA: the stop bit of the byte in UDR was no stop bit
+const DOR: u8 = 0x08; // UCSRA: bytes were lost before the one in UDR
 const UPE: u8 = 0x04; // UCSRA: the parity of the byte in UDR is wrong
 const U2X: u8 = 0x02; // UCSRA: double speed
 const MPCM: u8 = 0x01; // UCSRA: multi-processor mode
@@ -72,14 +73,29 @@ pub struct Arrived {
     pub parity_error: bool,
 }
 
+/// A byte that has come in, with what UCSRA and UCSRB say about it when its turn comes.
+#[derive(Clone, Copy, Debug, Default)]
+struct Received {
+    value: u8,
+    /// FE, DOR and UPE.
+    status: u8,
+    /// Only a receiver that has looked at the pin knows of one.
+    ninth: Option<bool>,
+}
+
 #[derive(Clone, Debug)]
 pub struct Usart {
     config: UsartConfig,
     index: u8,
     rx_busy: bool,
-    rx_byte: u8,
-    /// FE and UPE as the last [`Arrived`] has set them. avr8js never sets them, and what a program puts there
-    /// past the hooks stays as it is.
+    /// The receive buffer of two, the oldest first; `waiting` of them are unread.
+    buffer: [Received; 2],
+    waiting: u8,
+    /// A third byte, that stays in the shift register while the buffer is full.
+    held: Option<Received>,
+    /// A byte has been lost, and the next one is to say so.
+    overrun: bool,
+    /// FE and UPE as they are shown. avr8js never sets them. What a program puts there past the hooks stays as it is.
     rx_errors: u8,
 }
 
@@ -92,7 +108,10 @@ impl Usart {
             config,
             index,
             rx_busy: false,
-            rx_byte: 0,
+            buffer: [Received::default(); 2],
+            waiting: 0,
+            held: None,
+            overrun: false,
             rx_errors: 0,
         }
     }
@@ -181,21 +200,68 @@ impl Usart {
         cpu.set_interrupt_flag(self.tx_complete());
     }
 
-    /// Reading UDR.
+    /// Reading UDR: the oldest byte, or 0 when there is none.
     pub(crate) fn read_data(&mut self, cpu: &mut Cpu) -> u8 {
         let mask = 0xff >> 8_u8.saturating_sub(self.bits_per_char(cpu));
-        let value = self.rx_byte & mask;
-        self.rx_byte = 0;
-        self.set_errors(cpu, 0);
-        cpu.clear_interrupt(self.rx_complete(), true);
+        let mut value = 0;
+        if self.waiting > 0 {
+            value = self.buffer[0].value & mask;
+            self.buffer[0] = self.buffer[1];
+            self.waiting -= 1;
+            if let Some(held) = self.held.take() {
+                self.put(held);
+            }
+        }
+        self.show(cpu);
         value
     }
 
     /// The receiver is switched off: what waits to be read is gone.
     fn flush(&mut self, cpu: &mut Cpu) {
-        self.rx_byte = 0;
-        self.set_errors(cpu, 0);
-        cpu.clear_interrupt(self.rx_complete(), true);
+        self.waiting = 0;
+        self.held = None;
+        self.overrun = false;
+        self.show(cpu);
+    }
+
+    /// Into the buffer, or to wait in the shift register for a place there.
+    fn put(&mut self, byte: Received) {
+        match self.buffer.get_mut(usize::from(self.waiting)) {
+            Some(place) => {
+                *place = byte;
+                self.waiting += 1;
+            }
+            None => self.held = Some(byte),
+        }
+    }
+
+    /// UCSRA and RXB8 tell of the byte that UDR gives next. Without one there is no RXC.
+    fn show(&mut self, cpu: &mut Cpu) {
+        // DOR is read only: whatever got there past the hooks, the next look puts it right.
+        let status = if self.waiting == 0 {
+            0
+        } else {
+            self.buffer[0].status
+        };
+        let shown = &mut cpu.data[usize::from(self.config.ucsra)];
+        *shown = *shown & !DOR | status & DOR;
+        self.set_errors(cpu, status & !DOR);
+        if self.waiting == 0 {
+            cpu.clear_interrupt(self.rx_complete(), true);
+            return;
+        }
+        let next = self.buffer[0];
+        if let Some(ninth) = next.ninth.filter(|_| self.bits_per_char(cpu) == 9) {
+            let control = &mut cpu.data[usize::from(self.config.ucsrb)];
+            *control = *control & !RXB8 | if ninth { RXB8 } else { 0 };
+        }
+    }
+
+    /// A start bit. A byte that still waits in the shift register is written over.
+    pub(crate) fn start(&mut self) {
+        if self.held.take().is_some() {
+            self.overrun = true;
+        }
     }
 
     fn set_errors(&mut self, cpu: &mut Cpu, errors: u8) {
@@ -211,13 +277,15 @@ impl Usart {
             return;
         }
         let error = |wrong, flag| if wrong { flag } else { 0 };
-        let errors = error(arrived.framing_error, FE) | error(arrived.parity_error, UPE);
-        self.set_errors(cpu, errors);
-        if self.bits_per_char(cpu) == 9 {
-            let control = &mut cpu.data[usize::from(self.config.ucsrb)];
-            *control = *control & !RXB8 | error(arrived.value & 0x100 != 0, RXB8);
-        }
-        self.received(cpu, arrived.value as u8);
+        self.start();
+        self.complete(
+            cpu,
+            Received {
+                value: arrived.value as u8,
+                status: error(arrived.framing_error, FE) | error(arrived.parity_error, UPE),
+                ninth: Some(arrived.value & 0x100 != 0),
+            },
+        );
     }
 
     /// A byte begins to arrive. False when the receiver is off or still busy with the last one.
@@ -225,6 +293,7 @@ impl Usart {
         if self.rx_busy || !self.rx_enabled(cpu) {
             return false;
         }
+        self.start();
         self.rx_busy = true;
         let usart = self.index;
         cpu.add_event(Event::UsartReceived { usart, value }, self.char_cycles(cpu));
@@ -236,11 +305,23 @@ impl Usart {
         if !self.rx_enabled(cpu) {
             return;
         }
-        self.rx_byte = value;
+        let byte = Received {
+            value,
+            ..Received::default()
+        };
+        self.complete(cpu, byte);
+    }
+
+    fn complete(&mut self, cpu: &mut Cpu, mut byte: Received) {
+        if std::mem::take(&mut self.overrun) {
+            byte.status |= DOR;
+        }
+        self.put(byte);
+        self.show(cpu);
         cpu.set_interrupt_flag(self.rx_complete());
         cpu.emit(Signal::SerialReceived {
             usart: self.index,
-            value,
+            value: byte.value,
         });
     }
 

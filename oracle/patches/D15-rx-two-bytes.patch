@@ -1,0 +1,92 @@
+D15 (docs/architecture.md, section 4.3): one received byte was kept and the next
+overwrote it. The chip has a receive buffer of two and a third in the shift
+register; a start bit that comes then loses that third one and the next byte
+says so in DOR (ATmega328P datasheet 19.7.4, 19.10.1, 19.10.2).
+
+Applies to avr8js 0.21.1, dist/cjs, on a copy under oracle/build/, after the patches with lower numbers.
+
+SPDX-License-Identifier: MIT
+SPDX-FileCopyrightText: Uri Shaked and contributors (context lines)
+SPDX-FileCopyrightText: 2026 EON contributors
+--- a/cjs/peripherals/usart.js
++++ b/cjs/peripherals/usart.js
+@@ -103,7 +103,10 @@
+             cpu.updateInterruptEnable(this.TXC, value);
+             if (!(value & UCSRB_RXEN) && oldValue & UCSRB_RXEN) {
+                 this.rxByte = 0;
+-                cpu.clearInterrupt(this.RXC);
++                this.rxFifo = [];
++                this.rxHeld = null;
++                this.rxLost = false;
++                this.showRx();
+             }
+             if (value & UCSRB_TXEN && !(oldValue & UCSRB_TXEN)) {
+                 // Enabling the transmission - mark UDR as empty
+@@ -124,9 +127,13 @@
+         this.cpu.readHooks[config.UDR] = () => {
+             var _a;
+             const mask = (_a = rxMasks[this.bitsPerChar]) !== null && _a !== void 0 ? _a : 0xff;
+-            const result = this.rxByte & mask;
+-            this.rxByte = 0;
+-            this.cpu.clearInterrupt(this.RXC);
++            const entry = this.rxFifo.shift();
++            const result = entry ? entry.value & mask : 0;
++            if (this.rxHeld) {
++                this.rxFifo.push(this.rxHeld);
++                this.rxHeld = null;
++            }
++            this.showRx();
+             return result;
+         };
+         this.cpu.writeHooks[config.UDR] = (value) => {
+@@ -169,7 +176,27 @@
+         this.cpu.data[this.config.UCSRC] = UCSRC_UCSZ1 | UCSRC_UCSZ0; // default: 8 bits per byte
+         this.rxBusyValue = false;
+         this.rxByte = 0;
++        this.rxFifo = [];
++        this.rxHeld = null;
++        this.rxLost = false;
+         this.lineBuffer = '';
++    }
++    // DOR is that of the byte UDR gives next; no byte, no RXC.
++    showRx() {
++        const front = this.rxFifo[0];
++        const { UCSRA } = this.config;
++        const dor = front && front.dor ? UCSRA_DOR : 0;
++        this.cpu.data[UCSRA] = (this.cpu.data[UCSRA] & ~UCSRA_DOR) | dor;
++        if (!front) {
++            this.cpu.clearInterrupt(this.RXC);
++        }
++    }
++    // A byte in the shift register is lost when the next one begins.
++    startRx() {
++        if (this.rxHeld) {
++            this.rxHeld = null;
++            this.rxLost = true;
++        }
+     }
+     get rxBusy() {
+         return this.rxBusyValue;
+@@ -181,11 +208,22 @@
+             return false;
+         }
+         if (immediate) {
++            this.startRx();
++            const entry = { value, dor: this.rxLost };
++            this.rxLost = false;
++            if (this.rxFifo.length < 2) {
++                this.rxFifo.push(entry);
++            }
++            else {
++                this.rxHeld = entry;
++            }
+             this.rxByte = value;
++            this.showRx();
+             cpu.setInterruptFlag(this.RXC);
+             (_a = this.onRxComplete) === null || _a === void 0 ? void 0 : _a.call(this);
+         }
+         else {
++            this.startRx();
+             this.rxBusyValue = true;
+             cpu.addClockEvent(() => {
+                 this.rxBusyValue = false;

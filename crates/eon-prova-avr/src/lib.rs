@@ -196,6 +196,14 @@ impl Avr {
         usart.is_some_and(|usart| usart.receive(&mut self.cpu, value))
     }
 
+    /// A start bit has come to a serial port, for a host that then gives the byte to [`Avr::arrive`]: a
+    /// byte that waits in the shift register, behind a full receive buffer, is lost now.
+    pub fn start_bit(&mut self, usart: u8) {
+        if let Some(usart) = self.usarts.get_mut(usize::from(usart)) {
+            usart.start();
+        }
+    }
+
     /// A byte has arrived at a serial port, all of it: for a host that listens to the pin itself, bit by bit,
     /// instead of [`Avr::receive`]. An interrupt that it causes comes at once, as after an event of the chip
     /// itself, so this belongs between two instructions.

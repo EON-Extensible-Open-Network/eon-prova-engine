@@ -329,7 +329,6 @@ fn serving_the_data_register_empty_interrupt_leaves_its_flag() {
 
 /// DS 19.10.1: "The receive buffer consists of a two level FIFO."
 #[test]
-#[ignore = "F20: known deviation, task L"]
 fn two_received_bytes_wait() {
     let mut avr = chip();
     avr.write_data(UCSRB, RXEN);
@@ -348,6 +347,33 @@ fn writing_ucsra_keeps_the_receive_and_empty_flags() {
     assert_eq!(data(&avr, UCSRA), RXC | UDRE | 0x02);
     avr.write_data(UCSRA, 0x40); // clears TXC, sets nothing
     assert_eq!(data(&avr, UCSRA), RXC | UDRE);
+}
+
+/// DS 19.7.4, 19.10.2: with the buffer full and a third byte in the shift register, the next start bit loses
+/// that third one. DOR tells it with the byte that follows; FE and UPE stay with their own bytes.
+#[test]
+fn a_fourth_byte_costs_the_third_and_says_so() {
+    let mut avr = chip();
+    avr.write_data(UCSRB, RXEN);
+    let status = |avr: &Avr| data(avr, UCSRA) & (RXC | 0x10 | 0x08 | 0x04);
+    for (value, framing_error) in [(1, false), (2, true), (3, false), (4, false)] {
+        let parity_error = value == 4;
+        avr.arrive(
+            0,
+            Arrived {
+                value,
+                framing_error,
+                parity_error,
+            },
+        );
+    }
+    assert_eq!((status(&avr), avr.read_data(UDR)), (RXC, 1));
+    assert_eq!((status(&avr), avr.read_data(UDR)), (RXC | 0x10, 2));
+    assert_eq!((status(&avr), avr.read_data(UDR)), (RXC | 0x08 | 0x04, 4));
+    assert_eq!(status(&avr), 0);
+    arrive(&mut avr, 5);
+    avr.write_data(UCSRB, 0);
+    assert_eq!(status(&avr), 0);
 }
 
 fn sent(said: &[Output]) -> usize {

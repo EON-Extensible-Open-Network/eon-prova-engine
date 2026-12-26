@@ -1,5 +1,5 @@
 atmega328p 1 33b3a54e
-atmega328p 2 283b1f80
+atmega328p 2 1d0c6fbd
 atmega328p 3 e6c4f4bd
 atmega328p 4 8fd44e1b
 atmega328p 5 ba7bc2cf
@@ -17,7 +17,7 @@ atmega328p 16 d6419367
 atmega328p 17 7b52c98d
 atmega328p 18 ea452a90
 atmega328p 19 9f749e81
-atmega328p 20 70c7a6c1
+atmega328p 20 e4893a18
 atmega328p 21 ff1b4da2
 atmega328p 22 13bb8b99
 atmega328p 23 fe075650

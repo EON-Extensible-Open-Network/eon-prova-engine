@@ -39,3 +39,4 @@ file into `tools/check.sh` and `clippy.toml`, and cover every crate;
   function with the same bits everywhere; checked against 60-digit arithmetic and ngspice. Not yet used by the kernel.
 - A write to UCSR0B with the receiver on no longer forgets a byte that waits to be read (D13).
 - A write to UCSR0A no longer clears RXC and UDRE (D14).
+- Serial receive buffer of two bytes beside the shift register, with DOR (D15).

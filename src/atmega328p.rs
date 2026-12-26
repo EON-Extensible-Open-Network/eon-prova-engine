@@ -505,6 +505,7 @@ impl Atmega328p {
             due: start + bit / 2,
             bit,
         });
+        self.avr.start_bit(0);
     }
 
     /// The serial port does what is due at `cycle`. That is at the start of the next instruction, or while
