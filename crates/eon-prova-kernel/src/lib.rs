@@ -13,5 +13,7 @@
 )]
 
 mod net;
+mod queue;
 
 pub use net::{Drive, Level, Of, Sense, Source};
+pub use queue::Delay;
