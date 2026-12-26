@@ -77,3 +77,15 @@ pub fn port_calls(avr: &mut Avr, index: u8) -> Vec<(u8, u8)> {
     };
     outputs(avr).into_iter().filter_map(call).collect()
 }
+
+/// `TestProgramRunner.runToBreak`, with a look at the chip after each instruction.
+pub fn run_to_break(avr: &mut Avr, mut after_each: impl FnMut(&mut Avr)) {
+    for _ in 0..5000 {
+        if avr.cpu.flash()[avr.cpu.pc as usize] == BREAK {
+            return;
+        }
+        run_instructions(avr, 1);
+        after_each(avr);
+    }
+    panic!("the program ran for too long");
+}
