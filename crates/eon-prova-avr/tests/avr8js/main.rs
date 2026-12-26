@@ -13,3 +13,4 @@ mod interrupt;
 mod spec_count;
 mod support;
 mod timer;
+mod usart;
