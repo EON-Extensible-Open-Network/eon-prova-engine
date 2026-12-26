@@ -278,6 +278,23 @@ fn pwm(resistor: f64, most_amps: f64) -> Kernel {
 }
 
 #[test]
+fn a_pin_straight_against_a_supply() {
+    let mut pins = vec![pin("out", PinRole::Io, None)];
+    pins.extend(toys::supplies());
+    for (rail, at) in [("power:GND", 1), ("power:5V", 3_001)] {
+        let part = PartSpec::behaviour("count", pins.clone(), Box::new(Pwm)).most_amps(0.04);
+        let mut kernel = kernel(vec![power(), part], &[("count:out", rail)]);
+        run(&mut kernel, us(50));
+        assert_eq!(codes(&kernel), [Diagnostic::PIN_OVER_CURRENT]);
+        let raised = &kernel.diagnostics()[0];
+        assert_eq!(raised.at, SimTime::ZERO.after(Span::from_ns(at)));
+        assert_eq!(raised.what.pins[..], [0]);
+        near(raised.what.values[0], 0.2);
+        assert_eq!(raised.what.values[1..], [0.04]);
+    }
+}
+
+#[test]
 fn the_mean_current_on_pwm_is_exact() {
     let mut kernel = pwm(220.0, 0.02);
     let led = kernel.part("led").unwrap();

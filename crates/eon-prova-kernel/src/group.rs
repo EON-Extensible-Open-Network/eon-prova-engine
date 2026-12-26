@@ -429,7 +429,7 @@ impl Group {
     fn apply(&mut self, t: SimTime, slot: u32) {
         let (timers, inputs) = (self.timers(), self.inputs_slot());
         if slot < timers {
-            self.change_pin(slot);
+            self.change_pin(t, slot);
         } else if slot < inputs {
             let timer = slot - timers;
             let behaviour = timer / MAX_TIMERS as u32;
@@ -485,7 +485,7 @@ impl Group {
         }
     }
 
-    fn change_pin(&mut self, slot: u32) {
+    fn change_pin(&mut self, t: SimTime, slot: u32) {
         let pin = &mut self.pins[slot as usize];
         let Some((_, drive)) = pin.planned.pop_front() else {
             return;
@@ -501,7 +501,12 @@ impl Group {
         if branch != pin.branch {
             pin.branch = branch;
             let (net, place) = (pin.net, pin.place);
-            let Some(net) = net else { return };
+            // Not a net of its own: the voltage is fixed, and only the current can say something.
+            let Some(net) = net else {
+                let amps = (branch.siemens * (branch.volts - pin.seen)).abs();
+                self.check_amps(t, slot, amps);
+                return;
+            };
             if let Some((island, _)) = self.nets[net as usize].island {
                 let input = [branch.volts.to_bits(), branch.siemens.to_bits()];
                 self.islands[island as usize].set(place, input);
@@ -552,23 +557,28 @@ impl Group {
     }
 
     fn check_drives(&mut self, t: SimTime, number: u32) {
-        let island = &self.islands[number as usize];
-        for (place, &pin) in island.drives.iter().enumerate() {
-            let pin = &self.pins[pin as usize];
-            let part = &self.parts[pin.part as usize];
-            let amps = island.amps(place as u32).abs();
-            if amps > part.most_amps {
-                self.log.push(Entry {
-                    at: t,
-                    part: part.ix,
-                    what: What::Diagnostic(Diagnostic {
-                        code: Diagnostic::PIN_OVER_CURRENT,
-                        severity: Severity::Error,
-                        pins: vec![pin.number],
-                        values: vec![amps, part.most_amps],
-                    }),
-                });
-            }
+        for place in 0..self.islands[number as usize].drives.len() {
+            let pin = self.islands[number as usize].drives[place];
+            let amps = self.islands[number as usize].amps(place as u32).abs();
+            self.check_amps(t, pin, amps);
+        }
+    }
+
+    /// Reports a pin that drives more than it stands.
+    fn check_amps(&mut self, t: SimTime, slot: u32, amps: f64) {
+        let pin = &self.pins[slot as usize];
+        let part = &self.parts[pin.part as usize];
+        if amps > part.most_amps {
+            self.log.push(Entry {
+                at: t,
+                part: part.ix,
+                what: What::Diagnostic(Diagnostic {
+                    code: Diagnostic::PIN_OVER_CURRENT,
+                    severity: Severity::Error,
+                    pins: vec![pin.number],
+                    values: vec![amps, part.most_amps],
+                }),
+            });
         }
     }
 

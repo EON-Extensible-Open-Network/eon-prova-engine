@@ -32,7 +32,7 @@ impl Diagnostic {
     /// found once.
     pub const LED_OVER_CURRENT: &'static str = "LedOverCurrent";
     /// A pin drives more current than it stands ([`crate::PartSpec::most_amps`]). Values: both, in amperes.
-    /// Looked for in islands only, whenever one is solved.
+    /// Looked for when an island is solved, and when a pin that is wired straight to a fixed voltage changes.
     pub const PIN_OVER_CURRENT: &'static str = "PinOverCurrent";
     /// The program uses the analog converter, which is not simulated yet: it reads 0 V.
     pub const ADC_NOT_SIMULATED: &'static str = "AdcNotSimulated";
