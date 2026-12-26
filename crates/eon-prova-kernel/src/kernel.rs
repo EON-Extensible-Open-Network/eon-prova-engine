@@ -44,6 +44,8 @@ pub struct Limits {
     pub probe_points: usize,
     /// Of one serial port. The last ones are kept.
     pub serial_bytes: usize,
+    /// The same for the bytes with their times, which are far larger.
+    pub serial_times: usize,
     /// Of [`TraceMode::Keep`]. The first ones are kept; the hash has them all.
     pub trace_lines: usize,
 }
@@ -59,6 +61,7 @@ impl Default for Limits {
             probes: 64,
             probe_points: 1_000_000,
             serial_bytes: 1 << 20,
+            serial_times: 1 << 16,
             trace_lines: 1_000_000,
         }
     }
@@ -132,6 +135,16 @@ pub struct Edge {
     pub level: Level,
 }
 
+/// A byte that a part has given out.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SerialByte {
+    /// When it began to arrive at the part ([`crate::Ctx::serial_since`]).
+    pub began: SimTime,
+    /// When the part had it.
+    pub at: SimTime,
+    pub byte: u8,
+}
+
 /// The last items of a list, each known by its position in the whole list.
 #[derive(Clone, Debug)]
 struct Tail<T> {
@@ -167,6 +180,12 @@ impl<T: Copy> Tail<T> {
 }
 
 #[derive(Clone)]
+struct Port {
+    bytes: Tail<u8>,
+    times: Tail<SerialByte>,
+}
+
+#[derive(Clone)]
 struct Probe {
     part: u32,
     pin: u16,
@@ -198,7 +217,7 @@ struct State {
     raised: Vec<Raised>,
     /// Where in `raised` a cause is.
     causes: BTreeMap<(u32, &'static str, Vec<u16>), usize>,
-    serial: BTreeMap<(u32, u8), Tail<u8>>,
+    serial: BTreeMap<(u32, u8), Port>,
     probes: Vec<Probe>,
     views: BTreeMap<(u32, u8), (u64, ViewValue)>,
     recording: Vec<InputEvent>,
@@ -394,8 +413,20 @@ impl Kernel {
 
     /// The same for the bytes that a part has given out with [`crate::Ctx::serial`].
     pub fn serial(&self, part: PartIx, number: u8, since: u64, out: &mut Vec<u8>) -> u64 {
-        let bytes = self.state.serial.get(&(part.0, number));
-        bytes.map_or(0, |b| b.since(since, out))
+        let sent = self.state.serial.get(&(part.0, number));
+        sent.map_or(0, |p| p.bytes.since(since, out))
+    }
+
+    /// The same with the times. The positions are those of [`Kernel::serial`].
+    pub fn serial_times(
+        &self,
+        part: PartIx,
+        number: u8,
+        since: u64,
+        out: &mut Vec<SerialByte>,
+    ) -> u64 {
+        let sent = self.state.serial.get(&(part.0, number));
+        sent.map_or(0, |p| p.times.since(since, out))
     }
 
     /// In the order of their first times. The list only grows, but the counts in it change.
@@ -511,11 +542,15 @@ impl State {
                     }
                 }
             }
-            &What::Serial { port, byte } => {
+            &What::Serial { port, byte, began } => {
                 self.trace.add(entry, &self.names);
-                let most = self.limits.serial_bytes;
-                let port = self.serial.entry((part, port));
-                port.or_insert_with(|| Tail::new(most)).push(byte);
+                let limits = &self.limits;
+                let port = self.serial.entry((part, port)).or_insert_with(|| Port {
+                    bytes: Tail::new(limits.serial_bytes),
+                    times: Tail::new(limits.serial_times),
+                });
+                port.bytes.push(byte);
+                port.times.push(SerialByte { began, at, byte });
             }
             What::View { .. } => self.trace.add(entry, &self.names),
             What::Diagnostic(what) => {
@@ -561,6 +596,51 @@ mod tests {
         }
     }
 
+    /// Gives out one byte for each time it wakes, which began when it woke the last time.
+    #[derive(Clone)]
+    struct Slow {
+        began: SimTime,
+        next: u8,
+    }
+
+    impl Behaviour for Slow {
+        fn react(&mut self, why: &Causes, ctx: &mut Ctx<'_>) {
+            if why.timer(0) {
+                ctx.serial_since(self.began, 3, self.next);
+                self.next += 1;
+            }
+            self.began = ctx.now();
+            ctx.wake(0, Delay::new(Span::from_us(10)));
+        }
+
+        fn boxed_clone(&self) -> Box<dyn Behaviour> {
+            Box::new(self.clone())
+        }
+    }
+
+    #[test]
+    fn a_serial_byte_has_the_time_of_its_start_and_of_its_end() {
+        let slow = Slow {
+            began: SimTime::ZERO,
+            next: 7,
+        };
+        let netlist = Netlist {
+            parts: vec![PartSpec::behaviour("slow", Vec::new(), Box::new(slow))],
+            ..Netlist::default()
+        };
+        let mut kernel = Kernel::new(netlist, &Options::default()).unwrap();
+        let us = |n| SimTime::ZERO.after(Span::from_us(n));
+        kernel.run_until(us(35), Work::new(u64::MAX));
+        let byte = |n: u8| SerialByte {
+            began: us(u64::from(n) * 10),
+            at: us(u64::from(n) * 10 + 10),
+            byte: 7 + n,
+        };
+        let mut bytes = Vec::new();
+        assert_eq!(kernel.serial_times(PartIx(0), 3, 1, &mut bytes), 3);
+        assert_eq!(bytes, [byte(1), byte(2)]);
+    }
+
     /// Between two closings lie 16 ms, in which a circuit can write millions of entries. They are only
     /// in order when all groups have come as far, and must not pile up until then.
     #[test]
@@ -579,6 +659,13 @@ mod tests {
         let mut bytes = Vec::new();
         assert_eq!(kernel.serial(PartIx(1), 0, 0, &mut bytes), 15_001 * 100);
         assert_eq!(bytes.len(), 1 << 20);
+        let mut times = Vec::new();
+        assert_eq!(
+            kernel.serial_times(PartIx(1), 0, 0, &mut times),
+            15_001 * 100
+        );
+        assert_eq!(times.len(), 1 << 16);
+        assert_eq!(times.last().map(|t| (t.at, t.byte)), Some((end, 99)));
         let sizes = kernel.state.groups.iter().map(|g| g.log.capacity());
         // A Vec doubles when it grows.
         assert!(sizes.max() <= Some(2 * (LOG_ENTRIES / 2 + 100)));

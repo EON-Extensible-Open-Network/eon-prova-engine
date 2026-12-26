@@ -143,7 +143,12 @@ impl Ctx<'_> {
 
     /// One more byte for [`crate::Kernel::serial`].
     pub fn serial(&mut self, port: u8, byte: u8) {
-        self.note(What::Serial { port, byte });
+        self.serial_since(self.now, port, byte);
+    }
+
+    /// The same for a byte that has been on its way since `began`, and is known only now.
+    pub fn serial_since(&mut self, began: SimTime, port: u8, byte: u8) {
+        self.note(What::Serial { port, byte, began });
     }
 
     pub fn warn(&mut self, what: Diagnostic) {

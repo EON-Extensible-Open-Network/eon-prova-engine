@@ -25,10 +25,21 @@ pub(crate) struct Entry {
 
 #[derive(Clone, Debug)]
 pub(crate) enum What {
-    Level { pin: u16, level: Level },
-    Serial { port: u8, byte: u8 },
+    Level {
+        pin: u16,
+        level: Level,
+    },
+    /// `began` is not in the trace: the levels on the net say it.
+    Serial {
+        port: u8,
+        byte: u8,
+        began: SimTime,
+    },
     Diagnostic(Diagnostic),
-    View { view: u8, value: ViewValue },
+    View {
+        view: u8,
+        value: ViewValue,
+    },
 }
 
 impl Entry {
@@ -84,7 +95,7 @@ fn line(entry: &Entry, names: &Names) -> String {
         What::Level { pin, level } => {
             write!(line, ":{} {level:?}", names.pin(entry.part, *pin))
         }
-        What::Serial { port, byte } => write!(line, " serial {port}: {byte:#04x}"),
+        What::Serial { port, byte, .. } => write!(line, " serial {port}: {byte:#04x}"),
         What::Diagnostic(d) => {
             let pins: Vec<&str> = d.pins.iter().map(|&p| names.pin(entry.part, p)).collect();
             write!(line, " {:?} {} {pins:?} {:?}", d.severity, d.code, d.values)
@@ -131,7 +142,7 @@ impl Fnv {
                 self.name(names.pin(entry.part, *pin));
                 self.bytes(&[u8::from(level.is_high())]);
             }
-            What::Serial { port, byte } => self.bytes(&[*port, *byte]),
+            What::Serial { port, byte, .. } => self.bytes(&[*port, *byte]),
             What::Diagnostic(d) => {
                 self.name(d.code);
                 self.bytes(&(d.pins.len() as u32).to_le_bytes());

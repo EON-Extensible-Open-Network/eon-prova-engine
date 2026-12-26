@@ -21,7 +21,7 @@ pub use chip::{Core, CoreFault, CoreOutput, PinIx, Stop, Work};
 pub use diagnostic::{Contract, Diagnostic, Fault, Raised, Severity};
 pub use kernel::{
     ControlValue, Edge, FrameMark, InputError, InputEvent, Kernel, Limits, Options, PartIx,
-    ProbeError, ProbeId, RunStatus,
+    ProbeError, ProbeId, RunStatus, SerialByte,
 };
 pub use load::{BaudLink, LoadError, Netlist, PartSpec, PinRef, PinRole, PinSpec};
 pub use log::TraceMode;
