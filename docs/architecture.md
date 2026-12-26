@@ -358,11 +358,11 @@ calling the kernel for every pin access (the same as a limit, but slower and re-
 | `CPU` with public `data`, `pc`, `cycles`, `SP`, `SREG` | the same fields and accessors; tests write them (`cpu.cycles += …`) | `data` holds registers, I/O and RAM in one array |
 | `writeHooks[addr] = fn(value, old, addr, mask) → bool` | a table address → `HookId` (u8), a `match` in one function | `true` means "do not store the raw value"; `mask` carries SBI/CBI; the hook of the last constructor wins |
 | `readHooks` | the same, only for addresses ≥ 32 | reading TCNT brings the timer up to date |
-| `addClockEvent(callback, cycles)` | `add_event(Event, cycles)` with an `enum Event` instead of a closure | at least 1 cycle ahead; sorted by due cycle; **equal cycles: newest first**; `clear` removes the first match |
+| `addClockEvent(callback, cycles)` | `add_event(Event, cycles)` with an `enum Event` instead of a closure | at least 1 cycle ahead; sorted by due cycle; **equal cycles: the timers first, by their number, then the others, newest first** (avr8js: newest first; see below); `clear` removes the first match |
 | `tick()` after each instruction | the same, but for D12 | after the instruction and before the interrupt check, **every event that is due**, in the order of the queue; a watchdog reset among them does not lose the others. An event can add another only for a later cycle, so a tick fires at most what the queue held. It pauses at a two-wire question and does the rest after the answer, before the interrupt |
 | `AVRIOPort` listeners `(value, old)` | the port appends to a change list; tests read the list | called on a change of value **or** DDR; PORT bits of inputs included (pull-ups) |
 | `setPin`, `updatePinRegister`, pin-change logic | the same | PINx = outside level on inputs, own value on outputs; INTn and PCINT on the change of that value |
-| timers: one event per timer tick, `timerOverridePin` | the same at first | OCR buffering, TOV rules, all modes |
+| timers: one event per timer tick, `timerOverridePin` | an event only at the next step that can be seen; the steps between are caught up | OCR buffering, TOV rules, all modes (`tests/lazy_timers.rs` compares with a chip that makes every step) |
 | `onByteTransmit`, `eventHandler.start()`, `onADCRead` | an `Action` queue (`Tx(u8)`, `TwiStart{…}`, `AdcRead{…}`), answered with `complete_*` as before | same call order |
 
 A callback that captures the CPU cannot be cloned or compared, and safe Rust does not allow it. That is the only structural change, and it is the one that
@@ -371,7 +371,7 @@ gives `Clone` for free.
 Speed decisions: flash is decoded once into an op table (300–337 Mcycles/s against 154–177 with the original's chain of tests **[M7]**; writes to flash
 re-decode the word). `data` is `[u8; 65536]` indexed by `u16`, which needs no bounds check and no `unsafe`; a store beyond RAM is dropped and reported.
 
-**What a trial port has shown, and what it has not [M8].** A throw-away port of the CPU, ports B, C, D, timers 0, 1, 2 and the USART *transmitter* ran
+**What a trial port had shown before the port was written, and what it had not [M8].** (The port's own tests are in §11.) A throw-away port of the CPU, ports B, C, D, timers 0, 1, 2 and the USART *transmitter* ran
 beside unmodified avr8js 0.21.1. Compared: a 32-bit FNV-1a hash over `data[0..0x900]` (registers, all I/O registers, 2 KB of RAM), `pc` and `cycles`. All
 of these were equal:
 
@@ -399,7 +399,7 @@ one would have shifted its one-event-per-instruction timing. Since D12 is fixed 
 times and obey the rule of visibility.
 
 **Known differences from the chip**, found while reading and running the original. Each becomes a fix *after* the port is equal, one commit each, with a
-test from the datasheet:
+test from the datasheet. **Fixed: D6, D9, D12 to D17. Open: D1 to D5, D7, D8, D10, D11.**
 
 | | avr8js | Consequence |
 |---|---|---|
@@ -408,13 +408,86 @@ test from the datasheet:
 | D3 | I²C and SPI have master mode only | two boards cannot talk; needed for §7 |
 | D4 | no input capture, no ADC auto trigger, no analog comparator | some libraries |
 | D5 | `FMULSU` sets Z inverted (`0xffff & R ? 2 : 0`) | rare, wrong |
-| D6 | a timer clocked from T0/T1 whose own output drives that pin recurses until the stack overflows | **a sketch can crash the simulator.** Our random programs did it. The clock change must be queued, not called |
+| D6 | a timer clocked from T0/T1 whose own output drives that pin recursed until the stack overflowed | **fixed** in the port: the edges wait in a bounded queue (`ClockEdge` in `gpio.rs`); `self_clock` in `tests/fuzz` runs it |
 | D7 | interrupt entry costs 2 cycles, the datasheet says at least 4 | timing |
 | D8 | the ADC reads at the start of a conversion, the chip samples 1.5 ADC clocks later (13.5 for the first) | ripple is sampled at the wrong phase |
 | D9 | UDR has no buffer: "empty" comes when the byte is out; every write is sent, also with TXEN off | **fixed**, as `oracle/patches/D09-*` does in avr8js; a buffer in front of the shift register, writes while UDRE is clear and with TXEN off ignored, pending bytes finished (DS 19.6, 19.10.1) |
 | D10 | a timer edge is stamped with the end of the instruction | up to 3 cycles of jitter at prescaler 1 |
 | D11 | an output that is shorted still reads its own value | conflicts invisible to the sketch |
 | D12 | `tick()` fires at most one due event per instruction, so the steps of several fast timers delay each other and everything else | **fixed**, as `oracle/patches/D12-*` does in avr8js. when it was the only patch, 16 of the 25 sketches ran differently and pin changes moved by up to 15 cycles |
+| D13 | a write to UCSRB with the receiver on forgot the byte that waits | **fixed**, as `oracle/patches/D13-*` does in avr8js; only reading UDR or switching the receiver off does (DS 19.10.2, 19.10.3) |
+| D14 | a write to UCSRA cleared RXC and UDRE | **fixed**, as `oracle/patches/D14-*` does in avr8js; it changes TXC (cleared by a one), U2X and MPCM only (DS 19.10.2) |
+| D15 | one received byte is kept and the next overwrites it; DOR is never set | **fixed**, as `oracle/patches/D15-*` does in avr8js; a buffer of two and the shift register, DOR, FE and UPE go with their bytes (DS 19.7.4, 19.10) |
+| D16 | serving the data register empty interrupt clears UDRE | **fixed**, as `oracle/patches/D16-*` does in avr8js; the interrupt comes while UDRE and UDRIE are set (DS 19.6.3) |
+| D17 | a compare value written in a PWM mode was never used after a change to CTC or normal mode | **fixed**, as `oracle/patches/D17-*` does in avr8js (DS 14.5) |
+
+**Found later by a review against the data sheets, and open.** avr8js does the same wherever this was looked up (all of F1 to F23; later ones where found).
+Each has an ignored test in `crates/eon-prova-avr/tests/review.rs` that fails on purpose (F18 to F22 and F24 are fixed, as D9 and D13 to D17).
+
+| | What happens | Ignored test |
+|---|---|---|
+| F1 | the pending EEPROM ready interrupt comes during a write | `the_eeprom_interrupt_waits_for_the_end_of_a_write` |
+| F2 | setting `EERIE` during a write clears `EEPE` | `a_write_to_eecr_does_not_end_the_eeprom_write` |
+| F3 | `EEMPE` and `EEPE` in one write program the byte | `both_eeprom_write_bits_at_once_write_nothing` |
+| F4 | EEPROM write time follows the CPU clock | `an_eeprom_write_takes_as_long_at_8_mhz` |
+| F5 | writing `ADSC` = 0 clears a running conversion | `a_conversion_cannot_be_taken_back` |
+| F6 | `ADEN` = 0 does not end a conversion | `switching_the_adc_off_ends_the_conversion` |
+| F7 | `ADCL`/`ADCH` are not locked between reads | `reading_adcl_holds_the_result_until_adch_is_read` |
+| F8 | read-only bits take a write | `read_only_bits_keep_their_values` |
+| F9 | `PRR` does nothing | `the_power_reduction_register_stops_a_timer` |
+| F10 | `MCUSR` is 0 in a new chip | `a_new_chip_knows_that_the_power_came` |
+| F11 | the watchdog stands still after its own reset | `the_watchdog_goes_on_after_its_reset` |
+| F12 | `WDE` can be cleared while `WDRF` is set | `the_watchdog_stays_on_while_wdrf_is_set` |
+| F13 | `WDE` alone is ignored | `the_watchdog_can_be_switched_on_without_the_timed_sequence` |
+| F14 | `WDIE` = 0 keeps a pending interrupt | `a_watchdog_interrupt_that_is_disabled_does_not_come` |
+| F15 | a later `CLKPR` stretches the watchdog | `the_watchdog_does_not_follow_the_clock` |
+| F16 | SPI `SPIF` stays after SPSR, SPDR | `reading_the_spi_data_clears_its_flag` |
+| F17 | SPI stays master with `SS` low | `a_low_ss_input_ends_the_master_mode` |
+| F23 | ATtiny85 `PB1`: the last of `OC0B` and `OC1A` wins; the chip ORs them | `pb1_of_an_attiny85_is_high_while_oc0b_or_oc1a_is` |
+| F25 | fast PWM with OCR 0 leaves the pin high | `fast_pwm_with_0_is_a_narrow_spike` |
+| F26 | fast PWM with OCR 255 has a low step | `fast_pwm_with_255_is_always_high` |
+| F27 | the compare flag comes one timer step early | `the_compare_flag_comes_with_the_step_after_the_match` |
+| F28 | a compare value equal to the counter is missed | `a_compare_value_equal_to_the_counter_matches` |
+| F29 | a counter above TOP jumps back at once | `a_counter_above_its_new_top_goes_on_to_255` |
+| F30 | a compare value above TOP matches | `a_compare_value_above_the_top_never_matches` |
+| F31 | CTC with 0 does not toggle | `ctc_with_0_toggles_the_pin_at_half_the_clock` |
+| F32 | writing the same `TCCRnB` again holds the prescaler | `writing_the_same_clock_again_does_not_hold_the_timer` |
+| F33 | `GTCCR` does nothing | `gtccr_holds_the_timers` |
+| F34 | `ICR1` can be written in every mode | `icr1_cannot_be_written_before_its_mode_is_set` |
+| F35 | `ICF1` never comes when `ICR1` is TOP | `icf1_is_set_when_the_counter_reaches_icr1` |
+| F36 | a pin given to a timer starts at its `PORT` level | `a_pin_given_to_the_timer_shows_oc0a_and_not_port` |
+| F37 | the timer `TEMP` register is not shared | `the_temporary_high_byte_is_shared_by_reads_and_writes` |
+| F38 | `FOC1A/B` read back | `foc1a_reads_as_zero` |
+| F39 | `INTF0/1` are set only while enabled | `an_edge_sets_intf0_while_int0_is_off` |
+| F40 | LOW then FALLING serves the request for ever | `a_low_level_asks_no_longer_once_an_edge_is_chosen` |
+| F41 | `INTF0` reads 1 for a level | `intf0_reads_as_zero_for_a_low_level` |
+| F42 | `PIN` shows an output at once | `pind_shows_a_new_level_one_cycle_late` |
+| F43 | `PUD` does nothing | `pud_switches_all_pull_ups_off` |
+| F44 | `DIDR0` does nothing | `didr0_switches_a_digital_input_off` |
+| F45 | ATtiny85 timer 1 PWM counts up and down | `timer_1_of_an_attiny85_only_counts_up_in_pwm_mode` |
+| F46 | ATtiny85 `OC1A` with COM = 1 and the pins `PB0`, `PB3` | `oc1a_of_an_attiny85_has_an_inverted_partner_on_pb0` |
+| F47 | ATtiny85 `OCR1C` starts at 0 | `ocr1c_of_an_attiny85_starts_at_255` |
+| F48 | ATtiny85 PLL never locks | `the_pll_of_an_attiny85_locks` |
+| F49 | ATtiny85 `FOC1A/B` do nothing | `foc1a_of_an_attiny85_moves_oc1a` |
+| F50 | ATtiny85 `OCR1A/B` take effect at once | `ocr1a_of_an_attiny85_is_buffered_in_pwm_mode` |
+| F51 | a START during a STOP is dropped | `twint_is_not_set_after_a_stop` |
+| F52 | a STOP sets `TWINT` | `a_start_right_after_a_stop_waits_for_it` |
+| F53 | entering the two-wire handler clears `TWINT` | `serving_the_twi_interrupt_leaves_twint` |
+| F54 | writing `TWCR` without `TWINT` clears it | `twint_is_not_cleared_by_a_zero` |
+| F55 | STA with STO does only the START | `stop_and_start_at_once_do_both` |
+| F56 | `TWEN` = 0 does not end an action | `switching_the_twi_off_ends_what_it_does` |
+| F57 | `TWWC` is never set | `writing_twdr_too_early_sets_twwc` |
+| F58 | USI data leaves `PB0` | `three_wire_mode_puts_its_data_on_pb1` |
+| F59 | USI drives a pin while off | `usidr_does_not_change_portb` |
+| F60 | USI START is seen late or not | `a_clock_edge_with_the_data_low_is_no_start` |
+| F61 | the USI does not see edges from outside | `the_usi_sees_a_start_from_outside` |
+| F62 | the handler clears the USI flags | `serving_the_usi_overflow_interrupt_leaves_its_flag` |
+| F63 | `USIDC` looks at `PB7` | `usidc_shows_that_somebody_holds_the_data_line` |
+| F64 | first values of `TWCR`, `TWDR`, `TWAR` | `registers_begin_with_their_initial_values` |
+
+**Order within one cycle.** Events due in the same cycle run timers first, by number, then the others, newest first. On an ATtiny85 `OC0B` and `OC1A`
+can both drive `PB1` in one cycle, and this order leaves another last level than avr8js' order: 23 of 4000 random register-write runs differ, all on the
+ATtiny85; the state notes say all 4000 are equal once avr8js' queue has this order (not rerun for this text). Neither order is the chip, which ORs the two (F23).
 
 ### 4.4 UART, SPI and I²C: always on the pins, and how fast SPI stays affordable
 **Every bit appears on the net**, so parts, logic analysers and a wrong baud rate work without a second code path. A receiver samples at its own mid-bit
@@ -714,6 +787,11 @@ impl Simulation {
 pub struct FrameMark(u64);                             // the number k of a view closing; 0 before the first
 ```
 
+**What exists** (`src/simulation.rs`; the listing above is the design): `new` (takes `Options`, which holds the limits, and returns `Notice`s; `Circuit` has no
+`stores`), `run_until`, `control`, `input`, `input_at`, `recording`, `frame`, `probe` with `edges`, `monitor` with `stream` and `serial`, `diagnostics`,
+`trace_hash`, `trace`, `part`, `id_of`, `groups`, `try_clone`. **Readings**, by the names of the project: `pin` (net, volts, how firmly held),
+`pin_amps` (amperes at a pin), `element` (current and ampere-seconds of a `resistor` or `led`). **Not there:** `view_now`, `store`.
+
 - **Work** counts instructions, events and solver operations, so a budget is reproducible. The host measures its own wall time per call and adjusts the
   budget: 8 ms per call at 60 Hz in a worker, larger on a server.
 - **Pacing** is the host's: ask for `start + elapsed·speed`; if the budget runs out first, show the real factor and carry on from there. Never skip
@@ -796,6 +874,12 @@ points, 64 MB of framebuffers, the last 1 MB of serial output per port (a host t
 firmware is normal firmware: an endless loop spends its budget and returns.
 
 ## 11. Tests
+`cargo test --workspace` on Windows x86-64: 576 passed, 0 failed, 59 ignored (58 known deviations of §4.3 and one test that needs real `.hex`/`.elf` pairs,
+`hex_and_elf_of_a_sketch_give_the_same_flash`). The table is the plan. **There today:** the ported avr8js tests; the records of 26 programs; lazy against
+every-step timers; fuzz and hostile firmware and circuits; static circuits against closed forms, 60-digit and ngspice tables; an LED on a breadboard
+against ngspice; one trace hash over 100 runs (`tests/boards/same.rs`, and in WebAssembly through `wasm-check/`, by hand). **Not yet:** dynamic circuits,
+golden traces of example projects, `proptest` over shuffled projects, the CI jobs (never run).
+
 | What | How |
 |---|---|
 | Ported avr8js tests | all 264 cases in the avr crate, file for file, same names; `vi.fn()` becomes reading the change list |
@@ -808,11 +892,6 @@ firmware is normal firmware: an endless loop spends its budget and returns.
 | ngspice | about 30 netlists with the same device equations, `reltol 1e-6`; node voltages within 1 mV + 0.1 %, currents within 1 %, compared away from edges by one step. Installed in one CI job, never shipped |
 | Coupling (§7) | two Unos joined only by a gate, an optocoupler, a relay, an infrared pair: same trace as with `one_group`. The gate case must **fail** when behaviours are left out of the union |
 | Displays (§4.4) | the same project with quiet pins and bursts off, quiet pins on, bursts on: same trace, same framebuffer |
-| D13 | a write to UCSRB with the receiver on forgot the byte that waits | **fixed**, as `oracle/patches/D13-*` does in avr8js; only reading UDR or switching the receiver off does (DS 19.10.2, 19.10.3) |
-| D14 | a write to UCSRA cleared RXC and UDRE | **fixed**, as `oracle/patches/D14-*` does in avr8js; it changes TXC (cleared by a one), U2X and MPCM only (DS 19.10.2) |
-| D15 | one received byte is kept and the next overwrites it; DOR is never set | **fixed**, as `oracle/patches/D15-*` does in avr8js; a buffer of two and the shift register, DOR, FE and UPE go with their bytes (DS 19.7.4, 19.10) |
-| D16 | serving the data register empty interrupt clears UDRE | **fixed**, as `oracle/patches/D16-*` does in avr8js; the interrupt comes while UDRE and UDRIE are set (DS 19.6.3) |
-| D17 | a compare value written in a PWM mode was never used after a change to CTC or normal mode | **fixed**, as `oracle/patches/D17-*` does in avr8js (DS 14.5) |
 | Frames (§9) | frames taken at random marks and speeds rebuild the same values; reading never changes the trace |
 | Properties (`proptest`) | clock inverse and no drift; Kirchhoff sums; shuffled files, random slices, probes added: same trace; parsers never panic |
 | Golden traces | the example projects, with the first difference printed by name and time |
@@ -944,17 +1023,19 @@ to edges by their time and not at the next instruction, and have their own queue
 ## 15. Risks, and the experiment that retires each
 | Risk | Experiment |
 |---|---|
-| The dynamic solver is unproven (§3.2); 555, H-bridge with coil and diodes, and a transistor latch may need more convergence help | Slice 4 starts with these four circuits against ngspice, before any part is written |
+| **Open.** The dynamic solver is unproven (§3.2); 555, H-bridge with coil and diodes, and a transistor latch may need more convergence help | Slice 4 starts with these four circuits against ngspice, before any part is written |
 | Threshold + dynamic island ping-pong (555, comparator oscillators) makes many tiny steps | Same circuits, count steps per period; target below 200 |
 | ARM64 gives other bits | Run the hash programs of M5 and M10 on the ARM CI runners, first thing after the first push |
+| **Open.** Two boards that talk without a pause run at 2.9× real time, under the budget of 3× (§11) | Profile the change of chip at every instruction |
+| **Open.** A bare edge costs about 85 ns against a budget of 40 (81 to 86 ns measured, other programs running) | Profile first, keep the same hashes |
 | Three or more boards or an RP2040 fall below real time | Windows with copies (M9) on the real adapter; RP2040 interpreter speed on one Dhrystone-like loop before the port begins |
-| Real Arduino binaries use what random programs do not | Lock step on ten sketches built with arduino-cli in the first week of slice 1 (none was available here) |
+| **Retired** (25 sketches equal to the patched avr8js). Real Arduino binaries use what random programs do not | Lock step on ten sketches built with arduino-cli in the first week of slice 1 (none was available here) |
 | SPI displays with the real emulator, trace and L LED cost more than the 82–99 ns per byte of M12 | First week of slice 3, before any display model: a sketch that fills 320×240 at 8 MHz; below real time here, bursts move from slice 5 to slice 3 |
 | A display driven by RP2040 PIO makes 125–156 million edges a second: 0.6 s per simulated second for the log alone (estimate) | Before the RP2040 port: a PIO interpreter running the SPI program into M12's log; if too slow, let the PIO core write bursts for a shift-out loop it has decoded |
 | QEMU cannot stop at pin accesses | A one-day trial with instruction counting on, before promising ESP32 |
 | Linear 25 Ω outputs are too crude for LED-only circuits | Compare with the datasheet's curves; if off by more than 10 %, a two-piece curve inside the static island |
 | Wokwi projects omit supply wires | `power: "assumed"` per part, set by the importer with a warning; count it over the ten projects |
-| One event per instruction (kept from avr8js) delays edges with several fast timers | D10: timers that schedule only their next visible change. The PWM program shows both the error and the gain (8× → about 20×, estimate) |
+| **Retired** (D12 fixed; timers make an event only at the next step that can be seen). One event per instruction (kept from avr8js) delays edges with several fast timers | D10: timers that schedule only their next visible change. The PWM program shows both the error and the gain (8× → about 20×, estimate) |
 
 ## 16. What a project file must contain
 This is what the **engine** needs; it becomes `Circuit` (§9). The format itself, with positions, colours, wire routes, notes, sources and build settings,

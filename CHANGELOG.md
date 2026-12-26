@@ -7,7 +7,7 @@ SPDX-FileCopyrightText: 2026 EON contributors
 
 ## Unreleased — repository scaffold
 
-Licence, contribution and security notes, and CI. No functionality yet.
+Licence, contribution and security notes, and CI.
 
 The design of the engine, with what was measured for it, what was rejected and what is
 still at risk: `docs/architecture.md`. The solver of static islands is settled there; the dynamic one is unproven.
@@ -36,7 +36,7 @@ file into `tools/check.sh` and `clippy.toml`, and cover every crate;
 - Diagnostics for a first use of the ADC, SPI or the two-wire bus, which are not simulated yet, and for an
   undefined instruction (`BadOpcode`).
 - `eon-prova-analog`: static circuits of resistors, switches, diodes, LEDs, Zener diodes and sources, solved as a pure
-  function with the same bits everywhere; checked against 60-digit arithmetic and ngspice. Not yet used by the kernel.
+  function with the same bits everywhere; checked against 60-digit arithmetic and ngspice. The kernel uses it for its islands.
 - A write to UCSR0B with the receiver on no longer forgets a byte that waits to be read (D13).
 - A write to UCSR0A no longer clears RXC and UDRE (D14).
 - Serial receive buffer of two bytes beside the shift register, with DOR (D15).
