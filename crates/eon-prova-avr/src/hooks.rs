@@ -229,7 +229,7 @@ impl Avr {
     #[inline]
     pub fn write_data_masked(&mut self, address: u16, value: u8, mask: u8) {
         match self.hooks.write.get(usize::from(address)).copied() {
-            None | Some(WriteHook::None) => self.cpu.store(address, value),
+            None | Some(WriteHook::None) => self.cpu.store_unhooked(address, value),
             Some(hook) => {
                 self.write_hook(hook, address, value, mask);
                 self.count_clock_edges();
@@ -240,7 +240,7 @@ impl Avr {
     fn write_hook(&mut self, hook: WriteHook, address: u16, value: u8, mask: u8) {
         let Avr { cpu, ports, .. } = self;
         match hook {
-            WriteHook::None => cpu.store(address, value),
+            WriteHook::None => cpu.store_unhooked(address, value),
             WriteHook::PortDdr(port) => ports.write_ddr(cpu, port, value),
             WriteHook::PortPort(port) => ports.write_port(cpu, port, value),
             WriteHook::PortPin(port) => ports.write_pin(cpu, port, value & mask),

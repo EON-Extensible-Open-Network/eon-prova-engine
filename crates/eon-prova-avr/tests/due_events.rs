@@ -398,6 +398,7 @@ const BUSY: &str = "
         out 0x27, r16   ; OCR0A
         ldi r16, 1
         out 0x25, r16   ; TCCR0B
+        ldi r16, 2      ; a step in 8 cycles, so that some come behind a question
         sts 0xb1, r16   ; TCCR2B
         ldi r17, 0xa5
         sts 0xbc, r17   ; TWCR

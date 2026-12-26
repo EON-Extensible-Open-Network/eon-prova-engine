@@ -26,7 +26,7 @@ const MAX_EVENTS_OF_A_KIND: usize = 64;
 pub enum Event {
     /// Nothing inside the chip: comes back as [`Signal::Host`].
     Host(u32),
-    /// A timer makes a step.
+    /// A timer makes a step that shows.
     Timer(u8),
     /// The timer 1 of an `ATtiny85` makes a step.
     TinyTimer,
@@ -58,6 +58,15 @@ impl Event {
     fn same_kind(self, other: Event) -> bool {
         std::mem::discriminant(&self) == std::mem::discriminant(&other)
     }
+
+    /// The order within a cycle: the timers by their number, then everything else.
+    fn rank(self) -> u16 {
+        match self {
+            Event::Timer(index) => u16::from(index),
+            Event::TinyTimer => 0x100,
+            _ => 0x101,
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -88,13 +97,19 @@ pub struct Cpu {
     code: Box<[Inst]>,
     ram_end: u16,
     pc_22_bits: bool,
-    /// Latest first, so that the next one is at the end. Of equal ones the newest comes first.
+    /// Latest first, so that the next one is at the end. Within a cycle [`Event::rank`] decides, and of
+    /// equal ones the newest comes first.
     events: Vec<Scheduled>,
     /// Bit n: the interrupt with address n is pending. The lowest bit is the next one.
     pending: u128,
     interrupts: Box<[Option<Interrupt>; 128]>,
     /// The cycle at which [`crate::Avr::run`] has to look up from executing instructions.
     pub(crate) wake: u64,
+    /// The cycle of the last tick: what was due until then has happened. An interrupt that was served there
+    /// has added its cycles behind it.
+    pub(crate) boundary: u64,
+    /// The flags of the timers may have changed without them: they have to look again at the next tick.
+    pub(crate) timers_stale: bool,
     outputs: Vec<Output>,
 }
 
@@ -115,6 +130,8 @@ impl Cpu {
             pending: 0,
             interrupts: Box::new([None; 128]),
             wake: u64::MAX,
+            boundary: 0,
+            timers_stale: false,
             outputs: Vec::new(),
         };
         cpu.write_flash(0, flash);
@@ -183,9 +200,18 @@ impl Cpu {
         self.pc = self.pc.wrapping_add(1) & (self.code.len() - 1) as u32;
     }
 
-    /// Stores without telling a peripheral, as the stack does. Behind the RAM nothing is stored.
+    /// Stores without telling a peripheral, as the stack and XCH do. Behind the RAM nothing is stored.
     #[inline]
     pub(crate) fn store(&mut self, address: u16, value: u8) {
+        if address < REGISTER_SPACE {
+            self.look_at_timers();
+        }
+        self.store_unhooked(address, value);
+    }
+
+    /// The same for an address that is no register of a peripheral.
+    #[inline]
+    pub(crate) fn store_unhooked(&mut self, address: u16, value: u8) {
         if address <= self.ram_end {
             self.data[usize::from(address)] = value;
         }
@@ -245,7 +271,7 @@ impl Cpu {
     pub fn interrupt(&mut self, address: u8) {
         self.push_pc(self.pc, self.pc_22_bits);
         self.clear_bits(SREG, 0x80);
-        self.cycles += 2;
+        self.cycles = self.cycles.saturating_add(2);
         self.pc = u32::from(address);
     }
 
@@ -312,11 +338,28 @@ impl Cpu {
         {
             return;
         }
-        let due = self.cycles.saturating_add(cycles.max(1));
-        let earlier = self.events.iter().rev().take_while(|e| e.due < due);
+        self.insert_event(event, self.cycles.saturating_add(cycles.max(1)));
+    }
+
+    fn insert_event(&mut self, event: Event, due: u64) {
+        let key = (due, event.rank());
+        let earlier = self.events.iter().rev();
+        let earlier = earlier.take_while(|e| (e.due, e.event.rank()) < key);
         let position = self.events.len() - earlier.count();
         self.events.insert(position, Scheduled { due, event });
         self.update_wake();
+    }
+
+    /// Puts the one event of a timer at the cycle `due`, which may be over: then the next tick fires it.
+    pub(crate) fn schedule_timer(&mut self, index: u8, due: u64) {
+        let event = Event::Timer(index);
+        if let Some(position) = self.events.iter().rposition(|e| e.event == event) {
+            if self.events[position].due == due {
+                return;
+            }
+            self.events.remove(position);
+        }
+        self.insert_event(event, due);
     }
 
     /// Moves an event. False if it is not scheduled.
@@ -342,6 +385,19 @@ impl Cpu {
     pub(crate) fn replace_event(&mut self, old: Event, new: Event) -> bool {
         let found = self.events.iter_mut().rev().find(|e| e.event == old);
         found.map(|e| e.event = new).is_some()
+    }
+
+    /// When the event of a timer is due.
+    pub(crate) fn timer_due(&self, index: u8) -> Option<u64> {
+        let mut events = self.events.iter().rev();
+        let found = events.find(|e| e.event == Event::Timer(index));
+        found.map(|e| e.due)
+    }
+
+    /// Whether the order of the events matters in this tick.
+    pub(crate) fn several_are_due(&self) -> bool {
+        let second = self.events.iter().rev().nth(1);
+        second.is_some_and(|e| e.due <= self.cycles)
     }
 
     pub(crate) fn take_due_event(&mut self) -> Option<Event> {
@@ -386,8 +442,14 @@ impl Cpu {
         self.wake = 0;
     }
 
-    fn update_wake(&mut self) {
-        self.wake = if self.pending != 0 || !self.outputs.is_empty() {
+    /// Lets the timers work out their next events again at the next tick.
+    pub(crate) fn look_at_timers(&mut self) {
+        self.timers_stale = true;
+        self.wake = 0;
+    }
+
+    pub(crate) fn update_wake(&mut self) {
+        self.wake = if self.pending != 0 || !self.outputs.is_empty() || self.timers_stale {
             0
         } else {
             self.events.last().map_or(u64::MAX, |e| e.due)

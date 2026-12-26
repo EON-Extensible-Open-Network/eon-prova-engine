@@ -208,9 +208,10 @@ impl Avr {
         self.serve_interrupt();
     }
 
-    /// The first half of [`Avr::tick`]: the events that are due, in the order of their cycles, and of equal
-    /// ones the newest first. It stops with true at one that asks something a host has said it would answer
-    /// ([`Twi::attached`]), because the answer can change which interrupt comes now. So:
+    /// The first half of [`Avr::tick`]: the events that are due, in the order of their cycles, and within a
+    /// cycle first the timers by their number, then the others, the newest first. It stops with true at one
+    /// that asks something a host has said it would answer ([`Twi::attached`]), because the answer can change
+    /// which interrupt comes now. So:
     ///
     /// ```
     /// # let mut avr = eon_prova_avr::Avr::atmega328p(&[], 16_000_000);
@@ -223,6 +224,32 @@ impl Avr {
     /// ```
     #[must_use = "true: answer the question and call it again, or the rest comes too late"]
     pub fn fire_events(&mut self) -> bool {
+        self.look_at_host_writes();
+        self.fire_due_events()
+    }
+
+    /// A host may write to [`Cpu::data`], which tells nobody.
+    fn look_at_host_writes(&mut self) {
+        if self.timers.iter().any(|t| t.is_mistaken(&self.cpu)) {
+            self.cpu.look_at_timers();
+        }
+    }
+
+    fn fire_due_events(&mut self) -> bool {
+        if self.cpu.timers_stale {
+            self.cpu.timers_stale = false;
+            for timer in &mut self.timers {
+                timer.look_again(&mut self.cpu);
+            }
+            self.cpu.update_wake();
+        }
+        if self.cpu.several_are_due() {
+            // A timer makes all its steps since the last tick at once, in the cycle of the first of them,
+            // whether that one shows or not.
+            for timer in &mut self.timers {
+                timer.move_to_first_step(&mut self.cpu);
+            }
+        }
         self.count_clock_edges();
         self.question = false;
         // An event that is added meanwhile is due in a later cycle ([`Cpu::add_event`]), and time stands
@@ -234,16 +261,22 @@ impl Avr {
             self.question = self.fire(event);
             self.count_clock_edges();
             if self.question {
-                break;
+                return true;
             }
         }
-        self.question
+        self.cpu.boundary = self.cpu.cycles;
+        false
     }
 
     /// The second half of [`Avr::tick`], after [`Avr::fire_events`] has returned false.
     pub fn serve_interrupt(&mut self) {
         if let Some(interrupt) = self.cpu.next_interrupt() {
             self.cpu.interrupt(interrupt.address);
+            let enabled = self.cpu.data[usize::from(interrupt.enable_register)];
+            if enabled & interrupt.enable_mask == 0 {
+                // Then a timer does not expect that its flag is cleared.
+                self.cpu.look_at_timers();
+            }
             let stays = match interrupt.sticky {
                 Sticky::No => false,
                 Sticky::Yes => true,
@@ -344,6 +377,7 @@ impl Avr {
     /// middle of a [`Avr::tick`] ([`Avr::fire_events`]). Answers given before the next call come in time: that
     /// one first does the rest of the tick, even if `cycles` is already reached.
     pub fn run(&mut self, cycles: u64) {
+        self.look_at_host_writes();
         if self.question && self.cpu.outputs().is_empty() {
             self.tick_until_question();
         }
@@ -351,12 +385,14 @@ impl Avr {
             self.instruction();
             if self.cpu.cycles >= self.cpu.wake {
                 self.tick_until_question();
+            } else {
+                self.cpu.boundary = self.cpu.cycles;
             }
         }
     }
 
     fn tick_until_question(&mut self) {
-        if !self.fire_events() {
+        if !self.fire_due_events() {
             self.serve_interrupt();
         }
     }

@@ -2,8 +2,9 @@
 // SPDX-FileCopyrightText: 2026 EON contributors
 // SPDX-FileCopyrightText: Uri Shaked and contributors
 
-//! Timer/counters of 8 and 16 bits. The counter is brought up to date by an event for each of its steps,
-//! as in avr8js.
+//! Timer/counters of 8 and 16 bits. In avr8js every step of the counter is an event. Here only a step that
+//! shows is one: it sets a flag, asks for an interrupt, moves a pin or takes over new compare values. The
+//! steps before it are made up for in one go, and nobody can tell the difference.
 
 use crate::cpu::{Cpu, Event};
 use crate::gpio::{PinOverride, Ports, PORT_B, PORT_D};
@@ -264,6 +265,9 @@ const WAVEFORMS_16: [Waveform; 16] = [
 /// The bits that force a compare, by unit.
 const FORCE: [u8; 3] = [0x80, 0x40, 0x20];
 
+/// More steps than a counter can take to come between 0 and its top and to go up and down once.
+const MANY_STEPS: u64 = 1 << 18;
+
 /// The registers whose writing has an effect. For 16-bit registers these are the low bytes; `CompareHigh`
 /// and `High` are high bytes, which wait for their low byte.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -307,6 +311,10 @@ pub struct Timer {
     clock_rising: bool,
     /// The TEMP register through which 16-bit registers are accessed.
     high_byte: u8,
+    /// TIFR and TIMSK when the event was put at its place.
+    seen: [u8; 2],
+    /// The cycle of the next step that shows, if there is no write to TCNT or CS to take over first; then 0.
+    due: u64,
 }
 
 impl Timer {
@@ -329,6 +337,8 @@ impl Timer {
             clock_port: None,
             clock_rising: false,
             high_byte: 0,
+            seen: [0; 2],
+            due: 0,
         };
         timer.update_waveform(cpu, ports);
         timer
@@ -343,30 +353,58 @@ impl Timer {
         if self.tcnt_updated {
             return self.tcnt_next;
         }
-        let elapsed = cpu.cycles.saturating_sub(self.last_cycle);
-        let steps = elapsed.checked_div(u64::from(self.divider)).unwrap_or(0);
+        let steps = self.steps_until(cpu.cycles);
+        self.position_after(steps, self.top()).0
+    }
+
+    /// Whole steps from the last one to `cycle`.
+    fn steps_until(&self, cycle: u64) -> u64 {
+        let elapsed = cycle.saturating_sub(self.last_cycle);
+        elapsed.checked_div(u64::from(self.divider)).unwrap_or(0)
+    }
+
+    /// The counter after `steps`, and whether it counts up then.
+    fn position_after(&self, steps: u64, top: u16) -> (u16, bool) {
+        let (now, up) = (self.tcnt, self.counting_up);
         if steps == 0 {
-            return self.tcnt; // which may be above the top
+            return (now, up); // which may be above the top
         }
-        let top = u64::from(self.top());
+        let (from, to) = (u64::from(now), u64::from(top));
+        if up && steps < to.saturating_sub(from) {
+            return (now + steps as u16, up); // the usual case, without a division
+        }
         if !self.is_phase() {
-            return ((u64::from(self.tcnt) + steps) % (top + 1)) as u16;
+            return (((from + steps % (to + 1)) % (to + 1)) as u16, up);
         }
-        // Up to the top and down again, or on to the highest value if it is above the top.
-        let (mut value, mut up) = (self.tcnt, self.counting_up);
-        if value == 0 && top == 0 {
-            return 0;
+        if now == 0 && top == 0 {
+            return (now, up);
         }
-        for _ in 0..steps {
-            if up {
-                value = value.wrapping_add(1);
-                up = u64::from(value) != top;
-            } else {
-                value = value.wrapping_sub(1);
-                up = value == 0;
-            }
+        // Only at the top it turns down and only at 0 up. If it is already there or beyond, it goes on.
+        let steps_16 = steps as u16;
+        if up && now >= top {
+            return (now.wrapping_add(steps_16) & self.max(), true);
         }
-        value & self.max()
+        if !up && now == 0 {
+            return (now.wrapping_sub(steps_16) & self.max(), false);
+        }
+        if !up && steps < from {
+            return (now - steps_16, false);
+        }
+        if top == 0 {
+            return (steps_16.wrapping_sub(now) & self.max(), true);
+        }
+        // Up and down again are a circle that begins at 0.
+        let circle = 2 * to;
+        let place = if up {
+            from + steps % circle
+        } else {
+            steps - from
+        } % circle;
+        if place < to {
+            (place as u16, true)
+        } else {
+            ((circle - place) as u16, false)
+        }
     }
 
     fn max(&self) -> u16 {
@@ -423,7 +461,12 @@ impl Timer {
     // The registers
 
     pub(crate) fn read_tcnt(&mut self, cpu: &mut Cpu, ports: &mut Ports) -> u8 {
-        self.count(cpu, ports, false, false);
+        if self.due > cpu.cycles && !self.is_mistaken(cpu) {
+            // Nothing shows until now, and what comes next keeps its cycle.
+            self.catch_up(cpu.cycles);
+        } else {
+            self.count(cpu, ports, false);
+        }
         let [low, high] = self.tcnt.to_le_bytes();
         let address = usize::from(self.config.tcnt);
         if self.config.wide {
@@ -445,6 +488,7 @@ impl Timer {
         mut value: u8,
     ) {
         let slot = usize::from(address);
+        self.catch_up(cpu.boundary);
         match register {
             TimerRegister::Counter => {
                 self.tcnt_next = self.wide_value(value);
@@ -496,15 +540,18 @@ impl Timer {
                 for interrupt in self.interrupts() {
                     cpu.clear_interrupt_by_flag(interrupt, value);
                 }
+                cpu.look_at_timers(); // on some chips they share this register and the next one
                 return;
             }
             TimerRegister::Mask => {
                 for interrupt in self.interrupts() {
                     cpu.update_interrupt_enable(interrupt, value);
                 }
+                cpu.look_at_timers();
             }
         }
         cpu.data[slot] = value;
+        self.schedule(cpu);
     }
 
     fn update_waveform(&mut self, cpu: &mut Cpu, ports: &mut Ports) {
@@ -540,26 +587,69 @@ impl Timer {
 
     /// The event [`Event::Timer`]: a step is due.
     pub(crate) fn step(&mut self, cpu: &mut Cpu, ports: &mut Ports) {
-        self.count(cpu, ports, true, false);
+        self.count(cpu, ports, false);
     }
 
     /// An edge on the pin that clocks the timer.
     pub(crate) fn clock_edge(&mut self, cpu: &mut Cpu, ports: &mut Ports, rising: bool) {
         if rising == self.clock_rising {
-            self.count(cpu, ports, false, true);
+            self.count(cpu, ports, true);
         }
     }
 
-    fn count(&mut self, cpu: &mut Cpu, ports: &mut Ports, reschedule: bool, external: bool) {
-        let divider = u64::from(self.divider);
-        let elapsed = cpu.cycles - self.last_cycle;
+    /// Whether flags or interrupt enables are others than the timer thinks.
+    pub(crate) fn is_mistaken(&self, cpu: &Cpu) -> bool {
+        self.seen != self.flags_and_enables(cpu)
+    }
+
+    fn flags_and_enables(&self, cpu: &Cpu) -> [u8; 2] {
+        [self.config.tifr, self.config.timsk].map(|r| cpu.data[usize::from(r)])
+    }
+
+    /// Flags or interrupt enables may have changed: the next step that shows can be another one.
+    pub(crate) fn look_again(&mut self, cpu: &mut Cpu) {
+        self.catch_up(cpu.boundary);
+        self.schedule(cpu);
+    }
+
+    /// If the event is due: moves it to the first step since the last tick.
+    pub(crate) fn move_to_first_step(&mut self, cpu: &mut Cpu) {
+        if self.tcnt_updated || self.update_divider {
+            return; // it is there
+        }
+        if cpu
+            .timer_due(self.index)
+            .is_some_and(|due| due <= cpu.cycles)
+        {
+            self.catch_up(cpu.boundary);
+            let first = self.last_cycle.saturating_add(u64::from(self.divider));
+            cpu.schedule_timer(self.index, first);
+        }
+    }
+
+    /// Makes up for the steps until `cycle`, that of the last tick or another one before the next step that
+    /// shows. So none of them does.
+    fn catch_up(&mut self, cycle: u64) {
+        // After a write to TCNT or CS the event comes in the next cycle and has to see all the steps.
+        if self.tcnt_updated || self.update_divider {
+            return;
+        }
+        let steps = self.steps_until(cycle);
+        self.last_cycle += steps * u64::from(self.divider);
+        (self.tcnt, self.counting_up) = self.position_after(steps, self.top());
+    }
+
+    /// Makes the steps since the last tick, with all their effects.
+    fn count(&mut self, cpu: &mut Cpu, ports: &mut Ports, external: bool) {
+        self.catch_up(cpu.boundary);
         let steps = if external {
             1
         } else {
-            elapsed.checked_div(divider).unwrap_or(0)
+            self.steps_until(cpu.cycles)
         };
         if steps > 0 {
-            self.last_cycle += steps * divider;
+            let cycles = steps * u64::from(self.divider);
+            self.last_cycle = self.last_cycle.saturating_add(cycles);
             self.advance(cpu, ports, steps);
         }
         if self.tcnt_updated {
@@ -576,14 +666,86 @@ impl Timer {
         }
         if self.update_divider {
             self.select_clock(cpu, ports);
-        } else if reschedule && divider != 0 {
-            self.schedule(cpu);
         }
+        self.schedule(cpu);
     }
 
-    fn schedule(&self, cpu: &mut Cpu) {
-        let next = self.last_cycle + u64::from(self.divider);
-        cpu.add_event(Event::Timer(self.index), next.saturating_sub(cpu.cycles));
+    /// Puts the event at the next step that shows. A timer that runs always has one, in the last cycle of
+    /// all if nothing will show.
+    fn schedule(&mut self, cpu: &mut Cpu) {
+        self.seen = self.flags_and_enables(cpu);
+        self.due = 0;
+        if self.tcnt_updated || self.update_divider {
+            return; // it comes in the next cycle
+        }
+        if self.divider == 0 {
+            cpu.clear_event(Event::Timer(self.index));
+            return;
+        }
+        let steps = self.next_visible_step();
+        let cycles = steps.map_or(u64::MAX, |n| u64::from(n) * u64::from(self.divider));
+        self.due = self.last_cycle.saturating_add(cycles);
+        cpu.schedule_timer(self.index, self.due);
+    }
+
+    /// How many steps it is to the next one that may show; never too many. `None` if none will.
+    fn next_visible_step(&self) -> Option<u32> {
+        let [flags, enabled] = self.seen;
+        // Setting a flag that is set changes nothing, unless it asks for an interrupt.
+        let shows = |flag: u8, enable: u8| flags & flag == 0 || enabled & enable != 0;
+        let overflow_shows = shows(self.config.overflow_flag, self.config.overflow_enable);
+        let update = self.ocr != self.next_ocr;
+        let (now, top) = (u32::from(self.tcnt), u32::from(self.top()));
+        let places = (0..3).filter_map(|unit| {
+            let u = &self.config.compare[unit];
+            let shows = self.has(unit) && (self.com[unit] != 0 || shows(u.flag, u.enable));
+            shows.then_some(u32::from(self.ocr[unit]))
+        });
+
+        if self.is_phase() {
+            let update_at_top = update && self.waveform.ocr_update == OcrUpdate::Top;
+            let update_at_bottom = update && self.waveform.ocr_update == OcrUpdate::Bottom;
+            if now == 0 && top == 0 {
+                return update_at_top.then_some(1); // it stands still
+            }
+            let up = self.counting_up;
+            if now > top || up && now == top || !up && now == 0 {
+                return Some(1); // beyond its turning points; it is soon between them again
+            }
+            // Up and down again are a circle that begins at 0. It passes a compare value on both ways.
+            let circle = 2 * top;
+            let from = if up { now } else { circle - now };
+            let turns = [
+                update_at_top.then_some(top),
+                (overflow_shows || update_at_bottom).then_some(circle),
+            ];
+            let places = places.filter(|&ocr| ocr <= top);
+            let places = places.flat_map(|ocr| [ocr, circle - ocr]);
+            let places = turns.into_iter().flatten().chain(places);
+            let distance = |place| if place > from { 0 } else { circle } + place - from;
+            return places.map(distance).min();
+        }
+
+        if now > top {
+            return Some(1);
+        }
+        let around = top + 1 - now;
+        let around_shows = self.waveform.mode == Mode::Fast && (self.com[0] | self.com[1]) != 0
+            || self.waveform.ocr_update == OcrUpdate::Bottom && update
+            || self.overflows_at_top() && overflow_shows;
+        // It meets 0, and also what is above the top, when it starts again. If it stays at 0, never.
+        let places = places.filter(|_| top != 0);
+        let steps = places.map(|ocr| match ocr {
+            _ if ocr > top => around,
+            _ if ocr > now => ocr - now,
+            _ => around + ocr,
+        });
+        steps.chain(around_shows.then_some(around)).min()
+    }
+
+    /// Whether it sets the overflow flag when it goes from the top to 0.
+    fn overflows_at_top(&self) -> bool {
+        self.waveform.overflow == Overflow::Top || self.top() == self.max()
     }
 
     /// CS has been written.
@@ -601,26 +763,19 @@ impl Timer {
             ports.set_clock(port, self.config.clock_pin, timer);
             self.clock_rising = select == 7;
         }
-        if self.divider != 0 {
-            self.schedule(cpu);
-        }
     }
 
     fn advance(&mut self, cpu: &mut Cpu, ports: &mut Ports, steps: u64) {
         if self.is_phase() {
-            let value = self.advance_phase(cpu, ports, steps);
-            // A write by the CPU has priority over counting.
-            if !self.tcnt_updated {
-                self.tcnt = value;
-            }
+            self.advance_phase(cpu, ports, steps);
             return;
         }
         let old = self.tcnt;
-        let top = u64::from(self.top());
-        let sum = u64::from(old) + steps;
-        let overflow = sum > top;
+        let top = self.top();
+        let overflow = steps > u64::from(top.saturating_sub(old));
+        // A write by the CPU has priority over counting.
         if !self.tcnt_updated {
-            self.tcnt = (sum % (top + 1)) as u16;
+            self.tcnt = self.position_after(steps, top).0;
             self.match_compare(cpu, ports, self.tcnt, old);
         }
         if !overflow {
@@ -631,54 +786,81 @@ impl Timer {
                 self.compare_output(cpu, ports, unit, true);
             }
         }
+        let overflows = self.overflows_at_top();
         if self.waveform.ocr_update == OcrUpdate::Bottom {
             self.ocr = self.next_ocr;
         }
-        if self.waveform.overflow == Overflow::Top || top == u64::from(self.max()) {
+        if overflows {
             cpu.set_interrupt_flag(self.overflow_interrupt());
         }
     }
 
-    /// Up to the top and down again.
-    fn advance_phase(&mut self, cpu: &mut Cpu, ports: &mut Ports, mut steps: u64) -> u16 {
+    /// Up to the top and down again, from one turning point or compare value to the next.
+    fn advance_phase(&mut self, cpu: &mut Cpu, ports: &mut Ports, mut steps: u64) {
         // The compare values of this moment count for all the steps.
-        let (ocr, top) = (self.ocr, i64::from(self.top()));
-        let mut value = i64::from(self.tcnt);
-        if value == 0 && top == 0 {
-            steps = 0;
+        let (ocr, top) = (self.ocr, self.top());
+        if self.tcnt == 0 && top == 0 {
             if self.waveform.ocr_update == OcrUpdate::Top {
                 self.ocr = self.next_ocr;
             }
+            return;
         }
-        for _ in 0..steps {
-            if self.counting_up {
-                value += 1;
-                if value == top && !self.tcnt_updated {
-                    self.counting_up = false;
-                    if self.waveform.ocr_update == OcrUpdate::Top {
-                        self.ocr = self.next_ocr;
-                    }
-                }
-            } else {
-                value -= 1;
-                if value == 0 && !self.tcnt_updated {
-                    self.counting_up = true;
+        if self.tcnt_updated {
+            return; // a write by the CPU has priority over counting
+        }
+        // Two rounds bring everything back to where it was. If a host goes forward by far more than an
+        // instruction takes, pairs of rounds are left out.
+        if let Some(rest) = steps.checked_sub(MANY_STEPS) {
+            steps = MANY_STEPS + rest % (4 * u64::from(top.max(1)));
+        }
+        while steps > 0 {
+            let (now, up) = (self.tcnt, self.counting_up);
+            let units = (0..3).filter(|&unit| self.has(unit));
+            let places = units.map(|unit| ocr[unit]);
+            let turn = if up { top } else { 0 };
+            let distances = places.chain([turn]).filter_map(|place| {
+                let distance = if up {
+                    place.checked_sub(now)
+                } else {
+                    now.checked_sub(place)
+                };
+                distance.filter(|&distance| distance != 0)
+            });
+            let next = distances.min().filter(|&next| u64::from(next) <= steps);
+            let Some(next) = next else {
+                // No turn before the end.
+                let steps = steps as u16;
+                self.tcnt = self.max()
+                    & if up {
+                        now.wrapping_add(steps)
+                    } else {
+                        now.wrapping_sub(steps)
+                    };
+                return;
+            };
+            steps -= u64::from(next);
+            self.tcnt = if up { now + next } else { now - next };
+            if self.tcnt == turn {
+                self.counting_up = !up;
+                if !up {
                     cpu.set_interrupt_flag(self.overflow_interrupt());
-                    if self.waveform.ocr_update == OcrUpdate::Bottom {
-                        self.ocr = self.next_ocr;
-                    }
+                }
+                let update = if up {
+                    OcrUpdate::Top
+                } else {
+                    OcrUpdate::Bottom
+                };
+                if self.waveform.ocr_update == update {
+                    self.ocr = self.next_ocr;
                 }
             }
-            if !self.tcnt_updated {
-                for (unit, &ocr) in ocr.iter().enumerate() {
-                    if self.has(unit) && value == i64::from(ocr) {
-                        cpu.set_interrupt_flag(self.compare_interrupt(unit));
-                        self.compare_output(cpu, ports, unit, false);
-                    }
+            for (unit, &ocr) in ocr.iter().enumerate() {
+                if self.has(unit) && self.tcnt == ocr {
+                    cpu.set_interrupt_flag(self.compare_interrupt(unit));
+                    self.compare_output(cpu, ports, unit, false);
                 }
             }
         }
-        value as u16 & self.max()
     }
 
     /// The counter went from `old` to `value`, perhaps over the top: which compare units did it meet?
