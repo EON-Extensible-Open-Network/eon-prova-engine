@@ -561,6 +561,9 @@ impl Timer {
         } else {
             WAVEFORMS_8[usize::from((b & 0x08) >> 1 | a & 3)]
         };
+        if self.waveform.ocr_update == OcrUpdate::Immediate {
+            self.ocr = self.next_ocr; // no buffer in this mode: what is read is what is compared
+        }
         let pwm = self.is_phase() || self.waveform.mode == Mode::Fast;
         for unit in 0..3 {
             if !self.has(unit) {

@@ -1,0 +1,24 @@
+D17 (docs/architecture.md, section 4.3): a compare value written in a PWM mode
+waited for its moment, and a change to CTC or normal mode left it waiting: it was
+read back and never used. In those modes what is read is what is compared
+(ATmega328P datasheet 14.5).
+
+Applies to avr8js 0.21.1, dist/cjs, on a copy under oracle/build/.
+
+SPDX-License-Identifier: MIT
+SPDX-FileCopyrightText: Uri Shaked and contributors (context lines)
+SPDX-FileCopyrightText: 2026 EON contributors
+--- a/cjs/peripherals/timer.js
++++ b/cjs/peripherals/timer.js
+@@ -412,6 +412,11 @@
+         this.timerMode = timerMode;
+         this.topValue = topValue;
+         this.ocrUpdateMode = ocrUpdateMode;
++        if (ocrUpdateMode === OCRUpdateMode.Immediate) {
++            this.ocrA = this.nextOcrA;
++            this.ocrB = this.nextOcrB;
++            this.ocrC = this.nextOcrC;
++        }
+         this.tovUpdateMode = tovUpdateMode;
+         const pwmMode = timerMode === FastPWM ||
+             timerMode === PWMPhaseCorrect ||

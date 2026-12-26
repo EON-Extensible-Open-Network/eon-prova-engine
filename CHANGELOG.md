@@ -42,3 +42,4 @@ file into `tools/check.sh` and `clippy.toml`, and cover every crate;
 - Serial receive buffer of two bytes beside the shift register, with DOR (D15).
 - The data register empty interrupt is a level: serving it leaves UDRE (D16).
 - UDR has a buffer in front of the shift register: bytes in a row have no gap; writes to a full or disabled transmitter are ignored (D9).
+- A compare value written in a PWM mode counts after a change to CTC or normal mode (D17).

@@ -556,7 +556,6 @@ fn high_steps(ocr: u8) -> usize {
 /// is compared. Here a value written while the timer still is in a PWM mode, where the Arduino core has put
 /// it, is read back but never used: the timer goes on with the old one, 0, and gives no interrupt.
 #[test]
-#[ignore = "F24: known deviation, task L"]
 fn a_compare_value_written_before_the_change_to_ctc_counts() {
     let mut avr = chip();
     avr.write_data(TCCR2A, 1); // phase correct PWM, clock / 64
