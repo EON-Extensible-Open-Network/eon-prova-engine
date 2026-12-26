@@ -13,6 +13,7 @@
 mod diagnostics;
 mod golden;
 mod load;
+mod parts;
 mod programs;
 mod same;
 mod uart;
