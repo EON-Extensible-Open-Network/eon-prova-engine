@@ -87,7 +87,9 @@ Only what the core ships; nothing is copied into this repository.
 - `original`: avr8js 0.21.1 exactly as published.
 - `patched`: a copy under `build/` with every file of `patches/` applied
   (`node_modules` is never written; a patch that does not fit exactly stops the
-  run). `D12`: `tick()` fires every due clock event, not at most one.
+  run). `D12`: `tick()` fires every due clock event, not at most one. `D9` and
+  `D13` to `D16`: the serial port as in the datasheet; `D17`: a compare value
+  and a change of timer mode (design 4.3).
 
 `eon-prova-avr` has the corrections too, so its tests compare it with `patched`.
 What differs between the two, run side by side to the same cycle (`node variants.mjs`):
@@ -95,24 +97,32 @@ What differs between the two, run side by side to the same cycle (`node variants
 <!-- variants:begin -->
 | Sketch | First instruction that differs | Pin changes moved | Furthest (cycles) | Pin changes with another value | Pin changes more or fewer |
 |---|---|---|---|---|---|
-| `blink` | 513026 | 0 of 36 | 0 | 0 | 0 |
-| `button_eeprom` | 229794 | 0 of 14 | 0 | 0 | 0 |
+| `blink` | 1009 | 34 of 36 | 2305 | 0 | 0 |
+| `button_eeprom` | 987 | 9 of 14 | 48 | 0 | 0 |
+| `cov_adc` | 25309 | 0 of 0 | 0 | 0 | 0 |
 | `cov_eeprom` | 292624 | 0 of 0 | 0 | 0 | 0 |
+| `cov_interrupts` | 684063 | 0 of 91 | 0 | 0 | 0 |
+| `cov_isa` | 298944 | 0 of 12 | 0 | 0 | 0 |
+| `cov_registers` | 6524 | 0 of 24 | 0 | 0 | 0 |
+| `cov_spi` | 25410 | 0 of 1 | 0 | 0 | 0 |
 | `cov_timers` | 349101 | 40 of 3573 | 2 | 0 | 0 |
-| `cov_wdt_clkpr` | 276798 | 0 of 0 | 0 | 0 | 0 |
-| `i2c_registers` | 6815 | 0 of 2 | 0 | 0 | 0 |
-| `melody` | 129942 | 116 of 284 | 15 | 0 | 0 |
-| `pulse_counter` | 288118 | 0 of 0 | 0 | 0 | 0 |
-| `rotary_encoder` | 73303 | 0 of 4 | 0 | 0 | 0 |
-| `sensor_logger` | 30632 | 0 of 0 | 0 | 0 | 0 |
-| `serial_console` | 4650 | 0 of 3 | 0 | 0 | 0 |
-| `servo_knob` | 13689 | 0 of 21 | 0 | 0 | 0 |
-| `softserial_bridge` | 20347 | 0 of 141 | 0 | 0 | 0 |
-| `spi_display` | 8136 | 0 of 178 | 0 | 0 | 0 |
-| `traffic_light` | 7955 | 1 of 294 | 1 | 0 | 0 |
-| `watchdog_sleeper` | 14244 | 5 of 10 | 3 | 0 | 0 |
+| `cov_twi` | 3844 | 0 of 0 | 0 | 0 | 0 |
+| `cov_usart` | 24522 | 0 of 0 | 0 | 0 | 0 |
+| `cov_wdt_clkpr` | 47 | 0 of 0 | 0 | 0 | 0 |
+| `i2c_registers` | 1839 | 0 of 2 | 0 | 0 | 0 |
+| `melody` | 989 | 272 of 284 | 471 | 0 | 0 |
+| `pulse_counter` | 927 | 0 of 0 | 0 | 0 | 0 |
+| `pwm_fade` | 989 | 523 of 1314 | 5120 | 7 | 0 |
+| `rotary_encoder` | 1017 | 0 of 4 | 0 | 0 | 0 |
+| `sensor_logger` | 929 | 0 of 0 | 0 | 0 | 0 |
+| `serial_console` | 1578 | 2 of 3 | 8 | 0 | 0 |
+| `servo_knob` | 931 | 12 of 21 | 12 | 0 | 0 |
+| `softserial_bridge` | 1623 | 112 of 141 | 46 | 0 | 0 |
+| `spi_display` | 929 | 150 of 178 | 299 | 0 | 0 |
+| `traffic_light` | 1031 | 286 of 294 | 101 | 0 | 0 |
+| `watchdog_sleeper` | 942 | 9 of 10 | 4385 | 0 | 0 |
 
-No difference after any instruction: `cov_adc`, `cov_interrupts`, `cov_isa`, `cov_mega`, `cov_registers`, `cov_spi`, `cov_twi`, `cov_usart`, `pwm_fade`.
+No difference after any instruction: `cov_mega`.
 <!-- variants:end -->
 
 ## A run

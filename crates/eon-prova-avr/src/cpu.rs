@@ -17,8 +17,7 @@ pub(crate) const EIND: u16 = 0x5c;
 pub(crate) const SP: u16 = 0x5d;
 pub(crate) const SREG: u16 = 0x5f;
 
-/// Entries of one kind the event queue will hold. Firmware reaches the limit only by starting, say,
-/// serial bytes much faster than they can leave; what is over it is dropped, so the queue stays small.
+/// Entries of one kind the event queue will hold; what is over it is dropped, so the queue stays small.
 const MAX_EVENTS_OF_A_KIND: usize = 64;
 
 /// What can be scheduled. avr8js has closures here; an enum can be copied and compared.

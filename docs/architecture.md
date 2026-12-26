@@ -414,7 +414,7 @@ test from the datasheet:
 | D9 | UDR has no buffer: "empty" comes when the byte is out; every write is sent, also with TXEN off | **fixed**, as `oracle/patches/D09-*` does in avr8js; a buffer in front of the shift register, writes while UDRE is clear and with TXEN off ignored, pending bytes finished (DS 19.6, 19.10.1) |
 | D10 | a timer edge is stamped with the end of the instruction | up to 3 cycles of jitter at prescaler 1 |
 | D11 | an output that is shorted still reads its own value | conflicts invisible to the sketch |
-| D12 | `tick()` fires at most one due event per instruction, so the steps of several fast timers delay each other and everything else | **fixed**, as `oracle/patches/D12-*` does in avr8js. 16 of the 25 sketches run differently, and pin changes move by up to 15 cycles (`oracle/README.md`) |
+| D12 | `tick()` fires at most one due event per instruction, so the steps of several fast timers delay each other and everything else | **fixed**, as `oracle/patches/D12-*` does in avr8js. when it was the only patch, 16 of the 25 sketches ran differently and pin changes moved by up to 15 cycles |
 
 ### 4.4 UART, SPI and I²C: always on the pins, and how fast SPI stays affordable
 **Every bit appears on the net**, so parts, logic analysers and a wrong baud rate work without a second code path. A receiver samples at its own mid-bit
@@ -801,7 +801,7 @@ firmware is normal firmware: an endless loop spends its budget and returns.
 | Ported avr8js tests | all 264 cases in the avr crate, file for file, same names; `vi.fn()` becomes reading the change list |
 | Lock step | `oracle/` runs unmodified avr8js under Node with our test firmware and writes a hash of `data`, `pc`, `cycles` every 64 instructions, plus every port change with its cycle. Rust replays and compares; on a difference it repeats that block every instruction and prints the bytes that differ. Programs: per-peripheral assembler, blink and serial and servo sketches, 50 random programs per night |
 | …result before any fix | `tests/oracle` of the AVR crate against the records of unmodified avr8js: all 26 programs, 35,801,212 instructions, are equal in every state hash (the 25 sketches also with one after every instruction), every event with its cycle, the final data and the EEPROM, both one instruction at a time and through `Avr::run`. Not reported by the port, so only seen through the state: the end of SPI transfers and conversions, EEPROM accesses |
-| …known difference | at most 64 events of a kind wait at once. avr8js queues one per byte written to UDR, without limit, so a program that writes more than 64 bytes within the time of one sees fewer "sent" flags here. Of 40 random programs (hash after every instruction) 36 are equal, and the other 4 are once the limit is raised |
+| …known difference | at most 64 events of a kind wait at once. Since D9 the serial port has only one "sent" event at a time, so firmware no longer reaches the cap that way: all 40 random programs (hash after every instruction) are equal to `patched` |
 | …after a fix of §4.3 | the original gets the same fix as a small patch in `oracle/patches/`; new features have no oracle and are tested from the datasheet |
 | …kept out of the product | `oracle/` is its own npm project with a lock file, outside every crate. Its recorded hashes are committed, so `cargo test` needs no Node; one CI job regenerates them and compares |
 | Analytic circuits | divider, RC charge, RL, RLC ringing, diode with Lambert-W, motor to steady speed; halving the tolerance must halve the error |
