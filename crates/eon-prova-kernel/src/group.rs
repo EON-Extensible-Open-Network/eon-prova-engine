@@ -7,6 +7,7 @@
 use crate::diagnostic::{Contract, Fault};
 use crate::island::{input_from, Island, Settled};
 use crate::log::{Entry, What};
+use crate::meter::{Running, Stay};
 use crate::net::{solve, Branch, Rails, Thresholds};
 use crate::part::MAX_TIMERS;
 use crate::queue::Queue;
@@ -62,7 +63,65 @@ pub(crate) struct Group {
     pub last: SimTime,
     /// Nets that could float unnoticed, until they are reported.
     pub floating: Vec<u32>,
+    /// `None`: nobody has asked for meters, and nothing is added up.
+    pub meters: Option<Box<Meters>>,
     pub scratch: Scratch,
+}
+
+/// The meters of a group. Numbers are places in `list`.
+#[derive(Clone, Default)]
+pub(crate) struct Meters {
+    pub list: Vec<Meter>,
+    /// Which ones look at each island, at each net that is in none, and at pins that are on a fixed net.
+    of_island: Vec<Vec<u32>>,
+    of_net: Vec<Vec<u32>>,
+    of_pin: BTreeMap<u32, Vec<u32>>,
+    /// Something they look at has changed in this instant.
+    touched: Vec<u32>,
+}
+
+#[derive(Clone)]
+pub(crate) struct Meter {
+    /// The volts are those of the first end above the second.
+    pub ends: [End; 2],
+    /// The current is their sum.
+    pub terms: Vec<Term>,
+    /// Current from the first end to the second takes power, or gives it.
+    pub takes: bool,
+    pub touched: bool,
+    pub sums: Sums,
+}
+
+#[derive(Clone)]
+pub(crate) enum Sums {
+    Here(Box<Running>),
+    /// It is the share `place` of a meter of the kernel, and has these amperes.
+    Share {
+        meter: u32,
+        place: u32,
+        amps: f64,
+    },
+}
+
+#[derive(Clone, Copy)]
+pub(crate) enum End {
+    Fixed(f64),
+    Net(u32),
+}
+
+/// A current that adds to that of a meter, or takes from it.
+#[derive(Clone, Copy)]
+pub(crate) struct Term {
+    pub of: Flow,
+    pub minus: bool,
+}
+
+#[derive(Clone, Copy)]
+pub(crate) enum Flow {
+    /// The element of the group.
+    Element(u32),
+    /// What this pin drives; with `Some` only while it drives to that rail of its part.
+    Drive(u32, Option<Level>),
 }
 
 #[derive(Clone)]
@@ -419,6 +478,7 @@ impl Group {
         if self.failed.is_some() {
             return;
         }
+        self.meter(t, work);
         // react
         self.tell_chips(t, cores);
         let mut woken = take(&mut self.scratch.woken);
@@ -508,6 +568,9 @@ impl Group {
             let (net, place) = (pin.net, pin.place);
             // Not a net of its own: the voltage is fixed, and only the current can say something.
             let Some(net) = net else {
+                if let Some(meters) = &mut self.meters {
+                    meters.touch_pin(slot);
+                }
                 let amps = (branch.siemens * (branch.volts - pin.seen)).abs();
                 self.check_amps(t, slot, amps);
                 return;
@@ -544,6 +607,9 @@ impl Group {
                 return;
             }
         };
+        if let Some(meters) = &mut self.meters {
+            meters.touch_island(number);
+        }
         for n in 0..self.islands[number as usize].nets.len() {
             let island = &self.islands[number as usize];
             let net = &mut self.nets[island.nets[n] as usize];
@@ -739,6 +805,154 @@ impl Group {
         amps
     }
 
+    /// The currents of [`Group::pin_amps`], for a meter.
+    pub fn terms(&self, part: u32, number: u16, minus: bool, out: &mut Vec<Term>) {
+        let of = &self.parts[part as usize];
+        let slot = of.first_pin + u32::from(number);
+        if self.pins[slot as usize].drives {
+            let of = Flow::Drive(slot, None);
+            out.push(Term { of, minus });
+        }
+        for e in of.first_element..of.first_element + u32::from(of.elements) {
+            let element = &self.elements[e as usize];
+            for (pin, leaves) in [(element.a, true), (element.b, false)] {
+                if pin == number {
+                    let (of, minus) = (Flow::Element(e), minus ^ leaves);
+                    out.push(Term { of, minus });
+                }
+            }
+        }
+        let rail = match number {
+            n if of.supply_pin == Some(n) => Level::High,
+            n if of.ground_pin == Some(n) => Level::Low,
+            _ => return,
+        };
+        for slot in of.first_pin..of.first_pin + u32::from(of.pins) {
+            if self.pins[slot as usize].drives {
+                let of = Flow::Drive(slot, of.supply_pin.map(|_| rail));
+                out.push(Term { of, minus: !minus });
+            }
+        }
+    }
+
+    fn flow(&self, flow: Flow) -> f64 {
+        match flow {
+            Flow::Element(e) => {
+                let e = &self.elements[e as usize];
+                self.islands[e.island as usize].amps(e.number)
+            }
+            Flow::Drive(slot, rail) => {
+                let pin = &self.pins[slot as usize];
+                let ground = self.parts[pin.part as usize].rails.ground;
+                let to = Level::from(pin.branch.volts > ground);
+                if rail.is_none_or(|rail| rail == to) {
+                    self.drive_amps(slot as usize)
+                } else {
+                    0.0
+                }
+            }
+        }
+    }
+
+    pub fn stay(&self, meter: &Meter) -> Stay {
+        let volts = meter.ends.map(|end| match end {
+            End::Fixed(volts) => volts,
+            End::Net(net) => {
+                let of = &self.nets[net as usize];
+                if let Some((island, n)) = of.island {
+                    self.islands[island as usize].net(n as usize).0
+                } else {
+                    let first = self.members[of.members.clone()].first();
+                    first.map_or(0.0, |&pin| self.pins[pin as usize].seen)
+                }
+            }
+        });
+        let volts = volts[0] - volts[1];
+        let mut amps = 0.0;
+        for term in &meter.terms {
+            let flow = self.flow(term.of);
+            amps += if term.minus { -flow } else { flow };
+        }
+        let watts = volts * amps;
+        let gives = if meter.takes { -watts } else { watts };
+        Stay { volts, amps, gives }
+    }
+
+    /// From now on these are the meters.
+    pub fn start_meters(&mut self, list: Vec<Meter>) {
+        /// Where a change matters to a meter.
+        enum At {
+            Island(u32),
+            Net(u32),
+            Pin(u32),
+        }
+        let mut meters = Meters {
+            of_island: vec![Vec::new(); self.islands.len()],
+            of_net: vec![Vec::new(); self.nets.len()],
+            ..Meters::default()
+        };
+        let net = |net: u32| match self.nets[net as usize].island {
+            Some((island, _)) => At::Island(island),
+            None => At::Net(net),
+        };
+        for (number, meter) in (0..).zip(&list) {
+            let ends = meter.ends.iter().filter_map(|end| match *end {
+                End::Fixed(_) => None,
+                End::Net(n) => Some(net(n)),
+            });
+            let terms = meter.terms.iter().map(|term| match term.of {
+                Flow::Element(e) => At::Island(self.elements[e as usize].island),
+                Flow::Drive(slot, _) => self.pins[slot as usize].net.map_or(At::Pin(slot), net),
+            });
+            for at in ends.chain(terms) {
+                match at {
+                    At::Island(island) => meters.of_island[island as usize].push(number),
+                    At::Net(net) => meters.of_net[net as usize].push(number),
+                    At::Pin(slot) => meters.of_pin.entry(slot).or_default().push(number),
+                }
+            }
+        }
+        for lookers in meters.of_island.iter_mut().chain(&mut meters.of_net) {
+            lookers.dedup();
+        }
+        meters.list = list;
+        self.log.retain(|e| !matches!(e.what, What::Flow { .. }));
+        self.meters = (!meters.list.is_empty()).then(|| Box::new(meters));
+    }
+
+    /// The meters that look at something that has changed in this instant.
+    fn meter(&mut self, t: SimTime, work: &mut Work) {
+        let Some(mut meters) = self.meters.take() else {
+            return;
+        };
+        let mut touched = take(&mut meters.touched);
+        for number in touched.drain(..) {
+            let stay = self.stay(&meters.list[number as usize]);
+            let meter = &mut meters.list[number as usize];
+            meter.touched = false;
+            work.take(1 + meter.terms.len() as u64);
+            match &mut meter.sums {
+                Sums::Here(running) => running.change(t, stay),
+                Sums::Share { meter, place, amps } => {
+                    if stay.amps.to_bits() != amps.to_bits() {
+                        *amps = stay.amps;
+                        self.log.push(Entry {
+                            at: t,
+                            part: u32::MAX,
+                            what: What::Flow {
+                                meter: *meter,
+                                place: *place,
+                                amps: *amps,
+                            },
+                        });
+                    }
+                }
+            }
+        }
+        meters.touched = touched;
+        self.meters = Some(meters);
+    }
+
     fn drive_amps(&self, slot: usize) -> f64 {
         let pin = &self.pins[slot];
         let net = pin.net.map(|n| &self.nets[n as usize]);
@@ -789,6 +1003,9 @@ impl Group {
         let solved = solve(branches.map(|&pin| self.pins[pin as usize].branch));
         net.floats = solved.is_none();
         let least_amps = net.least_amps;
+        if let Some(meters) = &mut self.meters {
+            meters.touch_net(number);
+        }
         // A net that floats keeps its voltage and its levels.
         if let Some((volts, most)) = solved {
             for member in members {
@@ -973,6 +1190,40 @@ impl Group {
             }
             !net.floats
         });
+    }
+}
+
+impl Meters {
+    fn touch_island(&mut self, island: u32) {
+        Meters::touch(
+            &self.of_island[island as usize],
+            &mut self.list,
+            &mut self.touched,
+        );
+    }
+
+    fn touch_net(&mut self, net: u32) {
+        Meters::touch(
+            &self.of_net[net as usize],
+            &mut self.list,
+            &mut self.touched,
+        );
+    }
+
+    fn touch_pin(&mut self, slot: u32) {
+        if let Some(lookers) = self.of_pin.get(&slot) {
+            Meters::touch(lookers, &mut self.list, &mut self.touched);
+        }
+    }
+
+    fn touch(lookers: &[u32], list: &mut [Meter], touched: &mut Vec<u32>) {
+        for &number in lookers {
+            let meter = &mut list[number as usize];
+            if !meter.touched {
+                meter.touched = true;
+                touched.push(number);
+            }
+        }
     }
 }
 

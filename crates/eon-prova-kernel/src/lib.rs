@@ -14,6 +14,7 @@ mod island;
 mod kernel;
 mod load;
 mod log;
+mod meter;
 mod net;
 mod part;
 mod queue;
@@ -28,6 +29,7 @@ pub use kernel::{
 };
 pub use load::{BaudLink, LoadError, Netlist, PartSpec, PinRef, PinRole, PinSpec};
 pub use log::TraceMode;
+pub use meter::{Figures, MeterError, MeterReading, MeterSpec, Periods, Rhythm, Slice};
 pub use net::{Drive, Level, Of, Sense, Source};
 pub use part::{Behaviour, Causes, Ctx, ViewValue, ViewWriter, MAX_CONTROLS, MAX_PINS, MAX_TIMERS};
 pub use queue::Delay;

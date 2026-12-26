@@ -967,6 +967,7 @@ impl Building {
             log: Vec::new(),
             last: SimTime::ZERO,
             floating,
+            meters: None,
             scratch: Scratch::default(),
         };
         group.plan_start();

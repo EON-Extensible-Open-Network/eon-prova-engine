@@ -3,9 +3,10 @@
 
 //! All groups together, and what a host sees of them (docs/architecture.md, sections 4.2, 6 and 9).
 
-use crate::group::Group;
+use crate::group::{End, Flow, Group, Meter, Sums, Term};
 use crate::load::{load, Loaded, Metal, Names};
 use crate::log::{Entry, Fnv, Trace, What};
+use crate::meter::{MeterError, MeterReading, MeterSpec, Running, Slice, Stay};
 use crate::{
     Core, Diagnostic, Fault, Level, LoadError, Netlist, Raised, Severity, TraceMode, ViewValue,
     Work,
@@ -75,6 +76,8 @@ pub struct Limits {
     pub serial_times: usize,
     /// Of [`TraceMode::Keep`]. The first ones are kept; the hash has them all.
     pub trace_lines: usize,
+    /// Each has its sums of a hundred slices, about 6 kB, once its window is over.
+    pub meters: usize,
 }
 
 impl Default for Limits {
@@ -92,6 +95,7 @@ impl Default for Limits {
             serial_bytes: 1 << 20,
             serial_times: 1 << 16,
             trace_lines: 1_000_000,
+            meters: 4_096,
         }
     }
 }
@@ -223,6 +227,30 @@ struct Probe {
     edges: Tail<Edge>,
 }
 
+/// A meter at a fixed voltage that looks at several groups, which run one after the other: each tells its
+/// share when it changes.
+#[derive(Clone)]
+struct Shared {
+    volts: f64,
+    held: Held,
+    shares: Vec<f64>,
+    running: Running,
+}
+
+/// What the shares are together.
+fn together(volts: f64, shares: &[f64]) -> Stay {
+    let amps = shares.iter().fold(0.0, |sum, share| sum + share);
+    let gives = volts * amps;
+    Stay { volts, amps, gives }
+}
+
+/// Where a meter is.
+#[derive(Clone, Copy)]
+enum MeterPlace {
+    Group(u32, u32),
+    Shared(u32),
+}
+
 /// Part, code, pins, and the pin of another part.
 type Cause = (u32, &'static str, Vec<u16>, Option<(PartIx, u16)>);
 
@@ -258,6 +286,8 @@ struct State {
     recording: Vec<InputEvent>,
     /// Entries that are not from a group.
     log: Vec<Entry>,
+    meters: Vec<MeterPlace>,
+    shared: Vec<Shared>,
 }
 
 impl Kernel {
@@ -322,6 +352,8 @@ impl Kernel {
             probes: Vec::new(),
             views: BTreeMap::new(),
             recording: Vec::new(),
+            meters: Vec::new(),
+            shared: Vec::new(),
         };
         Ok(Kernel { cores, state })
     }
@@ -541,6 +573,125 @@ impl Kernel {
         })
     }
 
+    /// The window of a meter: a shorter one would cost as much as the circuit, and a longer one would only
+    /// say what the total says.
+    pub const LEAST_WINDOW: Span = Span::from_ms(100);
+    pub const MOST_WINDOW: Span = Span::from_secs(1_000);
+
+    /// From now on these meters add up what flows, and those of before are gone. They change nothing in the
+    /// circuit nor in the trace, and cost time and memory only while there are some; an empty list ends it.
+    ///
+    /// The figures of the window are those of its last hundred equal slices that are over.
+    pub fn start_meters(&mut self, specs: &[MeterSpec], window: Span) -> Result<(), MeterError> {
+        let state = &mut self.state;
+        if !(Kernel::LEAST_WINDOW..=Kernel::MOST_WINDOW).contains(&window) {
+            return Err(MeterError::Window);
+        }
+        let limit = state.limits.meters;
+        if specs.len() > limit {
+            return Err(MeterError::TooMany { limit });
+        }
+        // Some groups may be ahead of others. Before this instant every one of them only says what it was.
+        let done = state.groups.iter().map(|g| g.last).max();
+        let mark = done.unwrap_or(SimTime::ZERO).max(state.done());
+        let mut lists: Vec<Vec<Meter>> = vec![Vec::new(); state.groups.len()];
+        let (mut places, mut all_shared) = (Vec::new(), Vec::new());
+        for (number, spec) in specs.iter().enumerate() {
+            let found = state.meter_of(spec);
+            let (volts, held, mut meters) = found.ok_or(MeterError::Unknown(number))?;
+            if meters.len() == 1 {
+                if let Some((number, mut meter)) = meters.pop_first() {
+                    let stay = state.groups[number as usize].stay(&meter);
+                    meter.sums = Sums::Here(Box::new(Running::new(mark, window, stay)));
+                    let list = &mut lists[number as usize];
+                    places.push(MeterPlace::Group(number, list.len() as u32));
+                    list.push(meter);
+                }
+                continue;
+            }
+            // Its voltage never changes: a net that is not fixed is in one group.
+            let mut shares = Vec::with_capacity(meters.len());
+            for (place, (number, mut meter)) in (0..).zip(meters) {
+                let amps = state.groups[number as usize].stay(&meter).amps;
+                shares.push(amps);
+                let meter_number = all_shared.len() as u32;
+                meter.sums = Sums::Share {
+                    meter: meter_number,
+                    place,
+                    amps,
+                };
+                lists[number as usize].push(meter);
+            }
+            let running = Running::new(mark, window, together(volts, &shares));
+            places.push(MeterPlace::Shared(all_shared.len() as u32));
+            all_shared.push(Shared {
+                volts,
+                held,
+                shares,
+                running,
+            });
+        }
+        state.log.retain(|e| !matches!(e.what, What::Flow { .. }));
+        for (group, list) in state.groups.iter_mut().zip(lists) {
+            group.start_meters(list);
+        }
+        (state.meters, state.shared) = (places, all_shared);
+        Ok(())
+    }
+
+    /// The meters add up nothing any more, and there are none.
+    pub fn stop_meters(&mut self) {
+        // An empty list with a right window is never refused.
+        let _ = self.start_meters(&[], Kernel::MOST_WINDOW);
+    }
+
+    /// Meter `number` of the list that was given to [`Kernel::start_meters`].
+    pub fn meter(&self, number: usize) -> Option<MeterReading> {
+        let (running, held) = self.state.running(number)?;
+        Some(running.read(self.state.done().max(running.since()), held))
+    }
+
+    /// Appends the current of a meter over the window: its slices that are over, and the one that is not.
+    pub fn curve(&self, number: usize, out: &mut Vec<Slice>) {
+        if let Some((running, _)) = self.state.running(number) {
+            running.curve(self.state.done().max(running.since()), out);
+        }
+    }
+
+    /// How many elements a part has, and whether something in it drives its pins. `None`: only metal, or no
+    /// such part.
+    pub fn inside(&self, part: PartIx) -> Option<(u16, bool)> {
+        let (group, local) = self.state.places.get(part.0 as usize).copied().flatten()?;
+        let group = &self.state.groups[group as usize];
+        let part = &group.parts[local as usize];
+        let pins = &group.pins[part.first_pin as usize..][..usize::from(part.pins)];
+        Some((part.elements, pins.iter().any(|pin| pin.drives)))
+    }
+
+    /// The two pins of an element of a part, its `a` first.
+    pub fn ends(&self, part: PartIx, element: u16) -> Option<[u16; 2]> {
+        let (group, local) = self.state.places.get(part.0 as usize).copied().flatten()?;
+        let group = &self.state.groups[group as usize];
+        let of = &group.parts[local as usize];
+        let e = &group.elements[(of.first_element + u32::from(element)) as usize..];
+        (element < of.elements)
+            .then(|| e.first().map(|e| [e.a, e.b]))
+            .flatten()
+    }
+
+    /// Whether this pin holds its net at a voltage ([`crate::PinRole::Rail`]).
+    pub fn holds(&self, part: PartIx, pin: u16) -> bool {
+        let metal = &self.state.metal;
+        let place = metal.net_of(part.0, pin);
+        let rails = place.and_then(|(number, net)| Some((number, metal.rails.get(&net)?)));
+        rails.is_some_and(|(number, rails)| rails.contains(&number))
+    }
+
+    /// The name of a pin of a part.
+    pub fn pin_name(&self, part: PartIx, pin: u16) -> &str {
+        self.state.names.pin(part.0, pin)
+    }
+
     /// The parts that elements join directly or through others to an element of this one, itself included.
     pub fn around(&self, part: PartIx) -> Vec<PartIx> {
         let place = self.state.places.get(part.0 as usize).copied().flatten();
@@ -622,6 +773,102 @@ impl State {
         now.reduce(|a, b| (a.0, a.1.min_part(b.1)))
     }
 
+    /// What a meter adds up, for each group with something of it. The voltage is for a meter of none or
+    /// several groups.
+    #[allow(clippy::type_complexity, reason = "used once")]
+    fn meter_of(&self, spec: &MeterSpec) -> Option<(f64, Held, BTreeMap<u32, Meter>)> {
+        let place = |part: PartIx| self.places.get(part.0 as usize).copied().flatten();
+        let new = |ends, takes| Meter {
+            ends,
+            terms: Vec::new(),
+            takes,
+            touched: false,
+            // Until it is known whether it is alone.
+            sums: Sums::Share {
+                meter: 0,
+                place: 0,
+                amps: 0.0,
+            },
+        };
+        let mut meters = BTreeMap::new();
+        let (net, pins, into) = match spec {
+            &MeterSpec::Element(part, element) => {
+                let (number, local) = place(part)?;
+                let group = &self.groups[number as usize];
+                let of = &group.parts[local as usize];
+                if element >= of.elements {
+                    return None;
+                }
+                let e = of.first_element + u32::from(element);
+                let wired = &group.elements[e as usize];
+                let ends = [wired.a, wired.b].map(|pin| {
+                    let pin = &group.pins[(of.first_pin + u32::from(pin)) as usize];
+                    pin.net.map_or(End::Fixed(pin.seen), End::Net)
+                });
+                let mut meter = new(ends, true);
+                let of = Flow::Element(e);
+                meter.terms.push(Term { of, minus: false });
+                meters.insert(number, meter);
+                return Some((0.0, Held::Not, meters));
+            }
+            MeterSpec::Pins { net, pins, into } => (net.0, pins, *into),
+        };
+        let fixed = self.metal.fixed.get(&net).copied();
+        let (volts, held) = fixed.map_or((0.0, Held::Not), |volts| (volts, Held::Firmly));
+        let mut end = End::Fixed(volts);
+        let of_net = self.nets.get(&net).filter(|_| fixed.is_none());
+        if let Some(&(group, local)) = of_net {
+            end = End::Net(local);
+            meters.insert(group, new([end, End::Fixed(0.0)], false));
+        }
+        for &(part, pin) in pins {
+            let (own, on) = self.metal.net_of(part.0, pin)?;
+            if on != net {
+                return None;
+            }
+            if self.metal.rails.get(&net).is_some_and(|r| r.contains(&own)) {
+                continue;
+            }
+            // Metal only passes current on. On a net that is not fixed, a part of another group has a supply
+            // pin that nothing drives: it is off.
+            let here =
+                |place: &(u32, u32)| fixed.is_some() || of_net.is_some_and(|n| n.0 == place.0);
+            if let Some((number, local)) = place(part).filter(here) {
+                let meter = meters.entry(number);
+                let meter = meter.or_insert_with(|| new([end, End::Fixed(0.0)], false));
+                let group = &self.groups[number as usize];
+                group.terms(local, pin, into, &mut meter.terms);
+            }
+        }
+        Some((volts, held, meters))
+    }
+
+    fn running(&self, number: usize) -> Option<(&Running, Held)> {
+        match *self.meters.get(number)? {
+            MeterPlace::Shared(number) => {
+                let shared = &self.shared[number as usize];
+                Some((&shared.running, shared.held))
+            }
+            MeterPlace::Group(group, number) => {
+                let group = &self.groups[group as usize];
+                let meter = group.meters.as_ref()?.list.get(number as usize)?;
+                let held = meter.ends.map(|end| match end {
+                    End::Fixed(_) => Held::Firmly,
+                    End::Net(net) => group.net_volts(net).1,
+                });
+                let held = match held {
+                    [Held::Not, _] | [_, Held::Not] => Held::Not,
+                    [Held::Barely, _] | [_, Held::Barely] => Held::Barely,
+                    _ => Held::Firmly,
+                };
+                match &meter.sums {
+                    Sums::Here(running) => Some((running, held)),
+                    Sums::Share { .. } => None,
+                }
+            }
+        }
+    }
+
     fn close(&mut self, at: SimTime) {
         self.closed += 1;
         let State {
@@ -687,6 +934,16 @@ impl State {
                 port.times.push(SerialByte { began, at, byte });
             }
             What::View { .. } => self.trace.add(entry, &self.names),
+            &What::Flow { meter, place, amps } => {
+                let shared = self.shared.get_mut(meter as usize);
+                if let Some((shared, place)) = shared.map(|s| (s, place as usize)) {
+                    if let Some(share) = shared.shares.get_mut(place) {
+                        *share = amps;
+                        let stay = together(shared.volts, &shared.shares);
+                        shared.running.change(at, stay);
+                    }
+                }
+            }
             What::Diagnostic(what) => {
                 let cause = (part, what.code, what.pins.clone(), what.other);
                 if let Some(raised) = self

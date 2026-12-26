@@ -286,7 +286,10 @@ fn wild_elements(random: &mut Random, pins: usize) -> Vec<ElementSpec> {
     elements
 }
 
-fn wild_netlist(random: &mut Random, elements: bool) -> Netlist {
+/// One in so many actions of a chip breaks a rule: most of them do, or few.
+const BREAKS: [usize; 2] = [100, 10_000];
+
+pub fn wild_netlist(random: &mut Random, elements: bool, breaks: [usize; 2]) -> Netlist {
     let mut netlist = Netlist::default();
     let mut names = Vec::new();
     for i in 0..random.below(9) {
@@ -308,7 +311,7 @@ fn wild_netlist(random: &mut Random, elements: bool) -> Netlist {
                     random: own,
                     pins,
                     next: SimTime::from_ps(random.next() % 1_000),
-                    breaks: [100, 10_000][random.below(2)],
+                    breaks: breaks[random.below(2)],
                 };
                 PartSpec::core(&id, Box::new(chip)).joined(joins)
             }
@@ -395,7 +398,7 @@ fn wild_run(seed: u64, elements: bool, ways: &mut Ways) {
         trace: [TraceMode::Off, TraceMode::Hash, TraceMode::Keep][random.below(3)],
         one_group: random.one_in(4),
     };
-    let mut kernel = match Kernel::new(wild_netlist(random, elements), &options) {
+    let mut kernel = match Kernel::new(wild_netlist(random, elements, BREAKS), &options) {
         Ok(kernel) => kernel,
         Err(error) => {
             // Its text names the place, whatever that is.

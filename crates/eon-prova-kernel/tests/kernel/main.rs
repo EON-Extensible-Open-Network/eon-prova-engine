@@ -14,6 +14,7 @@ mod faults;
 mod hostile;
 mod islands;
 mod load;
+mod meters;
 mod naive;
 mod ring;
 mod same;

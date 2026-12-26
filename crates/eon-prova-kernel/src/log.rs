@@ -41,6 +41,13 @@ pub(crate) enum What {
         view: u8,
         value: ViewValue,
     },
+    /// For the meters of the kernel that look at several groups: the share `place` of one of them. It is
+    /// neither in the trace nor in what a host sees.
+    Flow {
+        meter: u32,
+        place: u32,
+        amps: f64,
+    },
 }
 
 impl Entry {
@@ -51,6 +58,7 @@ impl Entry {
             What::Serial { port, .. } => (1, port.into()),
             What::Diagnostic(_) => (2, 0),
             What::View { view, .. } => (3, view.into()),
+            What::Flow { .. } => (4, 0),
         };
         (self.at, self.part, kind, index)
     }
@@ -78,7 +86,7 @@ pub(crate) struct Trace {
 
 impl Trace {
     pub fn add(&mut self, entry: &Entry, names: &Names) {
-        if self.mode == TraceMode::Off {
+        if self.mode == TraceMode::Off || matches!(entry.what, What::Flow { .. }) {
             return;
         }
         self.hash.entry(entry, names);
@@ -105,6 +113,7 @@ fn line(entry: &Entry, names: &Names) -> String {
             })
         }
         What::View { view, value } => write!(line, " view {view}: {value:?}"),
+        What::Flow { .. } => Ok(()),
     };
     line
 }
@@ -138,6 +147,7 @@ impl Fnv {
             What::Serial { .. } => b'S',
             What::Diagnostic(_) => b'D',
             What::View { .. } => b'V',
+            What::Flow { .. } => return,
         };
         self.bytes(&[letter]);
         self.name(names.part(entry.part));
@@ -167,6 +177,7 @@ impl Fnv {
                 self.bytes(&[*view, kind]);
                 self.bytes(&bytes[..length]);
             }
+            What::Flow { .. } => {}
         }
     }
 }
