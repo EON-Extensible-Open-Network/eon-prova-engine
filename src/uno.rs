@@ -63,6 +63,8 @@ pub(crate) fn build(board: &mut Builder<'_>) -> Result<(), LoadError> {
     for (other, name) in [("GND", "GND.1"), ("SDA", "A4.2"), ("SCL", "A5.2")] {
         board.alias(other, name);
     }
+    board.same("A4.2", "A4");
+    board.same("A5.2", "A5");
     board.add_atmega328p("mcu")?;
     for (outside, inside) in PORTS
         .into_iter()

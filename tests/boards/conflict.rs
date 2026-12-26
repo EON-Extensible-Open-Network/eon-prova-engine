@@ -6,7 +6,9 @@
 
 use crate::golden::{load, unos, us};
 use crate::run;
-use eon_prova_engine::{Circuit, Diagnostic, Options, PartSpec, Severity, Simulation, TraceMode};
+use eon_prova_engine::{
+    Circuit, Diagnostic, Options, PartSpec, PinRef, Severity, Simulation, TraceMode,
+};
 
 /// Code, part, pins, the pin of another part, how often, and the two numbers in mA.
 type Found = (
@@ -167,5 +169,29 @@ fn many_pins_that_take_turns_are_all_named_and_not_every_pair() {
     assert!((3..=6).contains(&pairs.len()), "{pairs:?}");
     for pin in 0..6 {
         assert!(pairs.iter().any(|pair| pair.contains(&pin)), "{pin}");
+    }
+}
+
+#[test]
+fn each_of_two_joined_pins_has_its_own_current() {
+    let circuit = uno(&[("PORTB", 1), ("DDRB", 3)], &["uno:8 uno:9"]);
+    let mut simulation = load(&circuit, &Options::default());
+    run(&mut simulation, us(1_000));
+    let amps = |pin| simulation.pin_amps(&PinRef::new("uno", pin)).unwrap();
+    // 100 mA out of pin 8 and into pin 9.
+    assert!((amps("8") - 0.1).abs() < 1e-12, "{}", amps("8"));
+    assert!((amps("9") + 0.1).abs() < 1e-12, "{}", amps("9"));
+
+    // Both high on one resistor of 100 ohms: 5 V over 112.5 ohms, half of it from each.
+    let wires = ["uno:8 uno:9", "uno:9 r1:1", "r1:2 uno:GND"];
+    let mut circuit = uno(&[("PORTB", 3), ("DDRB", 3)], &wires);
+    circuit
+        .parts
+        .push(PartSpec::new("r1", "resistor").with("ohms", 100.0));
+    let mut simulation = load(&circuit, &Options::default());
+    run(&mut simulation, us(1_000));
+    for pin in ["8", "9"] {
+        let amps = simulation.pin_amps(&PinRef::new("uno", pin)).unwrap();
+        assert!((amps - 5.0 / 225.0).abs() < 1e-9, "{pin}: {amps}");
     }
 }

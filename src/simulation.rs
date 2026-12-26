@@ -3,7 +3,7 @@
 
 //! What a host does with a circuit that runs (docs/architecture.md, section 9).
 
-use crate::library::{Assembly, Builder, Names};
+use crate::library::{board_of, Assembly, Builder, Names};
 use crate::{Circuit, LoadError, Notice, PartLibrary, ProgramProblem};
 use eon_prova_kernel::{
     ControlValue, Edge, ElementReading, FrameMark, Held, InputError, InputEvent, Kernel, NetIx,
@@ -45,6 +45,8 @@ pub struct Simulation {
     names: Names,
     /// The pins of the nets that a board's header is on.
     headers: BTreeMap<NetIx, Vec<PinRef>>,
+    /// The pins of a board's parts at each of its headers ([`Names::behind`]).
+    behind: BTreeMap<PinRef, BTreeSet<PinRef>>,
 }
 
 impl Simulation {
@@ -123,11 +125,13 @@ impl Simulation {
             assembly.netlist.wires.clone()
         };
         let kernel = Kernel::new(assembly.netlist, options)?;
+        let behind = assembly.names.behind(&wires);
         let headers = headers(&kernel, &assembly.names, wires);
         let simulation = Simulation {
             kernel,
             names: assembly.names,
             headers,
+            behind,
         };
         notices.append(&mut assembly.notices);
         Ok((simulation, notices))
@@ -181,7 +185,7 @@ impl Simulation {
     /// Amperes from the part into the net at this pin.
     ///
     /// A pin of a board's header carries what the board sends through it: for a signal, what the chips
-    /// behind it give, and for `GND`, `5V` and `3.3V` what comes back from everything else on the net. The
+    /// behind it give, also if another pin of the board is on the same net, and for `GND`, `5V` and `3.3V` what comes back from everything else on the net. The
     /// pins of one of these rails are one piece of metal, so each answers with the total. `None`: there is
     /// no such pin, or several supplies share the current in a way that ideal ones do not know.
     pub fn pin_amps(&self, pin: &PinRef) -> Option<f64> {
@@ -190,22 +194,30 @@ impl Simulation {
         if !self.names.boards.contains(&pin.part) {
             return self.kernel.pin_amps(part, number);
         }
+        if !self.names.rails.contains(pin) {
+            let main = self.names.same.get(pin).unwrap_or(pin);
+            let mut sum = 0.0;
+            for inner in self.behind.get(main).into_iter().flatten() {
+                let (part, number) = self.place(inner)?;
+                sum += self.kernel.pin_amps(part, number)?;
+            }
+            return Some(sum);
+        }
         let net = self.kernel.net(part, number)?;
         let members = self.headers.get(&net).map_or(&[][..], Vec::as_slice);
-        let rail = self.names.rails.contains(pin);
         let counted = members.iter().filter(|member| {
             let own = board_of(&member.part) == pin.part;
             // Of the board's own only what its chips drive counts, not their supplies.
             let driven =
                 own && !self.names.rails.contains(member) && !self.names.supplies.contains(member);
-            driven || rail && !own
+            driven || !own
         });
         let mut sum = 0.0;
         for member in counted {
             let (part, number) = self.place(member)?;
             sum += self.kernel.pin_amps(part, number)?;
         }
-        Some(if rail { 0.0 - sum } else { sum })
+        Some(0.0 - sum)
     }
 
     /// The current through an element of a part, its ampere-seconds since the start and the time they
@@ -309,13 +321,9 @@ impl Simulation {
             kernel: self.kernel.try_clone()?,
             names: self.names.clone(),
             headers: self.headers.clone(),
+            behind: self.behind.clone(),
         })
     }
-}
-
-/// The id of the part of the project that a part of the kernel belongs to.
-fn board_of(id: &str) -> &str {
-    id.split('/').next().unwrap_or(id)
 }
 
 /// Every pin that a wire names, and every end of an element behind metal inside a part, on the nets that have

@@ -62,6 +62,8 @@ pub(crate) struct Names {
     pub boards: BTreeSet<String>,
     /// Header pins of a board that are rails.
     pub rails: BTreeSet<PinRef>,
+    /// Header pins of a board that are one piece with another one, and that one.
+    pub same: BTreeMap<PinRef, PinRef>,
     /// Supply and ground pins of the parts on a board.
     pub supplies: BTreeSet<PinRef>,
     /// The serial port that a monitor shows.
@@ -73,6 +75,29 @@ impl Names {
     pub fn canonical<'a>(&'a self, pin: &'a PinRef) -> &'a PinRef {
         self.aliases.get(pin).unwrap_or(pin)
     }
+
+    /// The pins of the parts on a board that are wired to each of its header pins, without rails and
+    /// supplies. Pins that are one piece are there with the main one.
+    pub fn behind(&self, wires: &[(PinRef, PinRef)]) -> BTreeMap<PinRef, BTreeSet<PinRef>> {
+        let mut behind: BTreeMap<PinRef, BTreeSet<PinRef>> = BTreeMap::new();
+        for (a, b) in wires {
+            for (header, inner) in [(a, b), (b, a)] {
+                let own = board_of(&inner.part) == header.part && inner.part != header.part;
+                let signal = !self.rails.contains(header) && !self.supplies.contains(inner);
+                if own && signal && self.boards.contains(&header.part) {
+                    let main = self.same.get(header).unwrap_or(header);
+                    let inner = inner.clone();
+                    behind.entry(main.clone()).or_default().insert(inner);
+                }
+            }
+        }
+        behind
+    }
+}
+
+/// The id of the part of the project that a part of the kernel belongs to.
+pub(crate) fn board_of(id: &str) -> &str {
+    id.split('/').next().unwrap_or(id)
 }
 
 /// Everything that has been built so far.
@@ -349,6 +374,12 @@ impl<'a> Builder<'a> {
     pub(crate) fn alias(&mut self, other: &str, name: &str) {
         let (other, name) = (self.pin(("", other)), self.pin(("", name)));
         self.into.names.aliases.insert(other, name);
+    }
+
+    /// The headers `other` and `name` of the part itself are one piece of metal, which its joins say.
+    pub(crate) fn same(&mut self, other: &str, name: &str) {
+        let (other, name) = (self.pin(("", other)), self.pin(("", name)));
+        self.into.names.same.insert(other, name);
     }
 
     /// These headers of the part itself are rails.
