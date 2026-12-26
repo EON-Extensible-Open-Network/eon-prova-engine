@@ -1,0 +1,1 @@
+{ "cycles": 200000, "events": [ { "at": 100, "pin": "D2", "level": 1 }, { "at": 1000, "pin": "D2", "level": 0 } ] }
