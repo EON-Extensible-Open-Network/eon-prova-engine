@@ -1,0 +1,13 @@
+{
+  "arduinoCli": "1.6.1",
+  "core": "arduino:avr",
+  "coreVersion": "1.8.8",
+  "avrGcc": "7.3.0-atmel3.6.1-arduino7",
+  "archives": {
+    "arduino-cli_1.6.1_Windows_64bit.zip": "af2575009a30a0e7963985322857c8ec2439f8ed026c06f293219ee314f99d87",
+    "arduino-cli_1.6.1_Linux_64bit.tar.gz": "dfc19ec8da960ac5ab8b527a8964ce1ba9252b29bf025971c496efc3294f24c4",
+    "avr-1.8.8.tar.bz2": "a234c2a43dcd01ce54be665806f183b8e6ec4e966d2e3e0c3358b63023d6390c",
+    "avr-gcc-7.3.0-atmel3.6.1-arduino7-i686-w64-mingw32.zip": "a54f64755fff4cb792a1495e5defdd789902a2a3503982e81b898299cf39800e",
+    "avr-gcc-7.3.0-atmel3.6.1-arduino7-x86_64-pc-linux-gnu.tar.bz2": "bd8c37f6952a2130ac9ee32c53f6a660feb79bee8353c8e289eb60fdcefed91e"
+  }
+}

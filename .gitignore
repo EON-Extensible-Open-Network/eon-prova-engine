@@ -27,3 +27,7 @@ desktop.ini
 /scratch/
 /tmp/
 *.local.*
+
+# Oracle: sketches are built locally (they contain the LGPL Arduino core)
+/oracle/build/
+/oracle/node_modules/

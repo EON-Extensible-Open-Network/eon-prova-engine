@@ -1,0 +1,10 @@
+{
+  "name": "eon-prova-oracle",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "description": "Records runs of unmodified avr8js so that the Rust port can be compared with it",
+  "license": "AGPL-3.0-or-later",
+  "engines": { "node": ">=22" },
+  "dependencies": { "avr8js": "0.21.1" }
+}
