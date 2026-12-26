@@ -4,7 +4,7 @@
 //! What a host does with a circuit that runs (docs/architecture.md, section 9).
 
 use crate::library::{board_of, Assembly, Builder, Names};
-use crate::{Circuit, LoadError, Notice, PartLibrary, ProgramProblem};
+use crate::{Circuit, LoadError, Metered, Notice, PartLibrary, ProgramProblem};
 use eon_prova_kernel::{
     ControlValue, Edge, ElementReading, FrameMark, Held, InputError, InputEvent, Kernel, NetIx,
     Options, PartIx, PinRef, PinRole, PinSpec, ProbeError, ProbeId, Raised, RunStatus, SerialByte,
@@ -41,12 +41,15 @@ pub struct PinReading {
 
 /// A circuit while it is simulated.
 pub struct Simulation {
-    kernel: Kernel,
-    names: Names,
-    /// The pins of the nets that a board's header is on.
-    headers: BTreeMap<NetIx, Vec<PinRef>>,
+    pub(crate) kernel: Kernel,
+    pub(crate) names: Names,
+    /// The pins of the nets that a board's header or a supply is on.
+    pub(crate) headers: BTreeMap<NetIx, Vec<PinRef>>,
     /// The pins of a board's parts at each of its headers ([`Names::behind`]).
-    behind: BTreeMap<PinRef, BTreeSet<PinRef>>,
+    pub(crate) behind: BTreeMap<PinRef, BTreeSet<PinRef>>,
+    /// The pins that the project's connections name.
+    pub(crate) wired: BTreeSet<PinRef>,
+    pub(crate) metered: Vec<Metered>,
 }
 
 impl Simulation {
@@ -119,11 +122,10 @@ impl Simulation {
                 }
             }
         }
-        let wires = if assembly.names.boards.is_empty() {
-            Vec::new()
-        } else {
-            assembly.netlist.wires.clone()
-        };
+        let wires = assembly.netlist.wires.clone();
+        // The first ones are those of the project.
+        let project = wires[..circuit.connections.len()].iter();
+        let named = project.flat_map(|(a, b)| [a.clone(), b.clone()]).collect();
         let kernel = Kernel::new(assembly.netlist, options)?;
         let behind = assembly.names.behind(&wires);
         let headers = headers(&kernel, &assembly.names, wires);
@@ -132,6 +134,8 @@ impl Simulation {
             names: assembly.names,
             headers,
             behind,
+            wired: named,
+            metered: Vec::new(),
         };
         notices.append(&mut assembly.notices);
         Ok((simulation, notices))
@@ -226,7 +230,7 @@ impl Simulation {
         self.kernel.element(self.kernel.part(part)?, number)
     }
 
-    fn place(&self, pin: &PinRef) -> Option<(PartIx, u16)> {
+    pub(crate) fn place(&self, pin: &PinRef) -> Option<(PartIx, u16)> {
         let pin = self.names.canonical(pin);
         let part = self.kernel.part(&pin.part)?;
         Some((part, self.kernel.pin(part, &pin.pin)?))
@@ -322,12 +326,14 @@ impl Simulation {
             names: self.names.clone(),
             headers: self.headers.clone(),
             behind: self.behind.clone(),
+            wired: self.wired.clone(),
+            metered: self.metered.clone(),
         })
     }
 }
 
 /// Every pin that a wire names, and every end of an element behind metal inside a part, on the nets that have
-/// a board's header. Other pins carry nothing.
+/// a board's header or a supply. Other pins carry nothing.
 fn headers(
     kernel: &Kernel,
     names: &Names,
@@ -340,7 +346,13 @@ fn headers(
         let part = kernel.part(&pin.part)?;
         kernel.net(part, kernel.pin(part, &pin.pin)?)
     };
-    let header = pins.iter().filter(|pin| boards.contains(&pin.part));
+    let holds = |pin: &PinRef| {
+        let part = kernel.part(&pin.part);
+        let place = part.and_then(|part| Some((part, kernel.pin(part, &pin.pin)?)));
+        place.is_some_and(|(part, pin)| kernel.holds(part, pin))
+    };
+    let header = pins.iter();
+    let header = header.filter(|pin| boards.contains(&pin.part) || holds(pin));
     let mut nets: BTreeMap<NetIx, Vec<PinRef>> =
         header.filter_map(net).map(|n| (n, Vec::new())).collect();
     for pin in pins {

@@ -739,6 +739,11 @@ impl Kernel {
         self.state.names.find_pin(part.0, name)
     }
 
+    /// All parts, by the bytes of their ids.
+    pub fn parts(&self) -> impl Iterator<Item = PartIx> {
+        (0..self.state.places.len() as u32).map(PartIx)
+    }
+
     /// How many groups there are that cannot influence each other.
     pub fn groups(&self) -> usize {
         self.state.groups.len()

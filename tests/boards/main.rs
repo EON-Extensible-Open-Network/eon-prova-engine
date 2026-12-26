@@ -15,6 +15,7 @@ mod conflict;
 mod diagnostics;
 mod golden;
 mod load;
+mod meters;
 mod parts;
 mod programs;
 mod same;
