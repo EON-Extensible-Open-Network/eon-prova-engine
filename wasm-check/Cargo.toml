@@ -1,0 +1,25 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# SPDX-FileCopyrightText: 2026 EON contributors
+#
+# The trace hash in WebAssembly: the circuit of tests/boards, built for wasm32-unknown-unknown and run by
+# run.mjs under Node. A project of its own, outside the workspace: it is a test, not a part of the engine.
+#
+#   cargo build --release --locked --manifest-path wasm-check/Cargo.toml --target wasm32-unknown-unknown
+#   node wasm-check/run.mjs
+
+[package]
+name = "eon-prova-wasm-check"
+version = "0.0.0"
+edition = "2021"
+rust-version = "1.98"
+license = "AGPL-3.0-or-later"
+publish = false
+
+[workspace]
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+eon-prova-avrasm = { path = "../crates/eon-prova-avrasm" }
+eon-prova-engine = { path = ".." }

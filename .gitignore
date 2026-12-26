@@ -34,3 +34,6 @@ desktop.ini
 
 # The speed measurement, a project of its own
 /bench/target/
+
+# The hash in WebAssembly, a project of its own
+/wasm-check/target/

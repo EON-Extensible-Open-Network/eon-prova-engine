@@ -4,11 +4,12 @@
 //! Same circuit, same bits: whatever the slices, budgets, readers and the order of the file
 //! (docs/architecture.md, section 6).
 
-use crate::programs::{blink, echo, ping_pong, EIGHT_N_ONE};
+use crate::golden::{circuit, one_run, options, whole, END, HASH};
+use crate::programs::blink;
 use crate::{library, load, unos, us, wire};
 use eon_prova_engine::{
-    Circuit, ControlValue, Edge, FrameMark, InputEvent, Options, PartSpec, PinRef, ProbeId,
-    RunStatus, SimTime, Simulation, Span, StreamId, TraceMode, Work,
+    Circuit, ControlValue, Edge, FrameMark, PinRef, ProbeId, RunStatus, SimTime, Simulation, Span,
+    StreamId, Work,
 };
 
 /// Numbers that look random: `SplitMix64`.
@@ -34,85 +35,10 @@ impl Random {
     }
 }
 
-/// Long enough for the views to close once.
-const END: SimTime = us(18_000);
-
-/// Two boards that talk through a gate one way and a wire the other, with clocks that differ; one that
-/// answers what is typed; one that only blinks.
-fn circuit() -> Circuit {
-    let mut circuit = unos(
-        &[
-            ("a", &ping_pong(true, EIGHT_N_ONE)),
-            ("b", &ping_pong(false, EIGHT_N_ONE)),
-            ("echo", &echo()),
-            ("blink", &blink(90)),
-        ],
-        &[
-            "a:1 gate:IN",
-            "gate:OUT b:0",
-            "b:1 a:0",
-            "gate:VCC a:5V",
-            "gate:GND a:GND.1",
-        ],
-    );
-    circuit.parts[1] = circuit.parts[1].clone().with("clock_ppm", 137.0);
-    circuit.parts.push(PartSpec::new("gate", "buffer"));
-    circuit
-}
-
-fn options() -> Options {
-    Options {
-        trace: TraceMode::Hash,
-        ..Options::default()
-    }
-}
-
-/// What a person does.
-fn inputs(simulation: &Simulation) -> Vec<InputEvent> {
-    let serial = simulation.control("echo", "serial").unwrap();
-    let button = simulation.control("blink", "reset").unwrap();
-    let event = |at: u64, control: eon_prova_engine::Control, value| InputEvent {
-        at: SimTime::from_ps(at),
-        part: control.part,
-        control: control.number,
-        value,
-    };
-    vec![
-        event(
-            3_000_000_001,
-            serial,
-            ControlValue::Bytes(b"what a day".to_vec()),
-        ),
-        event(9_000_000_000, button, ControlValue::Number(1.0)),
-        event(9_100_000_007, button, ControlValue::Number(0.0)),
-        event(
-            20_000_000_000,
-            serial,
-            ControlValue::Bytes(vec![0, 0xff, 0x55]),
-        ),
-    ]
-}
-
-fn whole(circuit: &Circuit) -> Simulation {
-    let mut simulation = load(circuit, &options());
-    for event in inputs(&simulation) {
-        simulation.input_at(event).unwrap();
-    }
-    simulation
-}
-
-/// The hash is the same on every system. If it changes, so has what a simulation gives; the commit that
-/// changes it says why.
-const HASH: u64 = 0x515b_0bba_429e_8436;
-
 #[test]
 fn a_hundred_runs_have_one_hash() {
     for run in 0..100 {
-        let mut simulation = whole(&circuit());
-        let status = simulation.run_until(END, Work::new(u64::MAX));
-        assert_eq!(status, RunStatus::Reached);
-        assert_eq!(simulation.trace_hash(), HASH, "run {run}");
-        assert_eq!(simulation.diagnostics(), []);
+        assert_eq!(one_run(), HASH, "run {run}");
     }
 }
 

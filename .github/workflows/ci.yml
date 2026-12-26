@@ -35,6 +35,13 @@ jobs:
       - run: rustup show
       - run: rustup target add wasm32-unknown-unknown
       - run: cargo build --workspace --locked --target wasm32-unknown-unknown
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '26.13.1'
+      - name: 100 runs in WebAssembly have the hash of the native test
+        run: |
+          cargo build --release --locked --manifest-path wasm-check/Cargo.toml --target wasm32-unknown-unknown
+          node wasm-check/run.mjs
 
   invariants:
     name: project invariants
@@ -120,6 +127,10 @@ jobs:
       - run: node check.mjs
       - name: The engine does what the records say, in every program
         run: rustup show && cargo test --release --locked -p eon-prova-avr --test oracle -- --nocapture
+        env:
+          EON_PROVA_ORACLE: ${{ github.workspace }}/oracle
+      - name: Whole boards do what the records say, over the nets
+        run: cargo test --release --locked -p eon-prova-engine --test avr8js -- --nocapture
         env:
           EON_PROVA_ORACLE: ${{ github.workspace }}/oracle
       - run: node variants.mjs --check

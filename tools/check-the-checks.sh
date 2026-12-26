@@ -87,6 +87,9 @@ fails "a file without an SPDX header" checks "no SPDX header: crates/eon-prova-p
 mkdir -p bench/src && printf '//! Planted.\n' >bench/src/planted.rs
 fails "a file without an SPDX header in bench/" checks "no SPDX header: bench/src/planted.rs"
 rm bench/src/planted.rs
+mkdir -p wasm-check/src && printf '//! Planted.\n' >wasm-check/src/planted.rs
+fails "a file without an SPDX header in wasm-check/" checks "no SPDX header: wasm-check/src/planted.rs"
+rm wasm-check/src/planted.rs
 echo 'eon-prova-engine = { path = "../.." }' >>"$crate/Cargo.toml"
 fails "a dependency against the arrows" checks "eon-prova-planted must not use eon-prova-engine"
 sed -i 's/^name = .*/name = "eon-prova-unknown"/' "$crate/Cargo.toml"
