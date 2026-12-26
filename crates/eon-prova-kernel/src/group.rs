@@ -141,18 +141,6 @@ pub(crate) struct Scratch {
     out: Vec<CoreOutput>,
 }
 
-/// Why [`Group::advance`] has returned.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) enum Advance {
-    /// Everything up to the target is done.
-    Done,
-    Budget,
-    /// The log has to be emptied first.
-    Log,
-    Paused,
-    Failed(Fault),
-}
-
 impl Group {
     /// Everything before this instant is done and will not change any more.
     pub fn front(&self) -> SimTime {
@@ -173,38 +161,32 @@ impl Group {
         (chip, first, second)
     }
 
-    /// Runs until everything up to `target` is done, or as far as `work` and `most_entries` in the log
-    /// allow. Where it stops never changes what happens.
+    /// Runs until everything up to `target` is done, a chip has failed, or `work` or the room for
+    /// `most_entries` in the log is used up; [`Group::front`] tells how far it has come. Where it stops
+    /// never changes what happens. True: a chip has stopped at a breakpoint.
     pub fn advance(
         &mut self,
         cores: &mut [Box<dyn Core>],
         target: SimTime,
         work: &mut Work,
         most_entries: usize,
-    ) -> Advance {
+    ) -> bool {
         loop {
             let (chip, first, second) = self.earliest();
             let due = self.queue.next();
             let stop = due.min(target);
             if first > stop && due > target {
                 self.last = self.last.max(target);
-                return Advance::Done;
+                return false;
             }
-            if first <= stop {
-                if let Some(fault) = self.chips[chip].fault {
-                    return Advance::Failed(fault);
-                }
-            }
-            if work.is_empty() {
-                return Advance::Budget;
-            }
-            if self.log.len() >= most_entries {
-                return Advance::Log;
+            let failed = first <= stop && self.chips[chip].fault.is_some();
+            if failed || work.is_empty() || self.log.len() >= most_entries {
+                return false;
             }
             if first > stop {
                 self.instant(due, cores, work);
             } else if self.turn(chip, &mut *cores[chip], first, stop.min(second), work) {
-                return Advance::Paused;
+                return true;
             }
         }
     }

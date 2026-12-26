@@ -10,6 +10,7 @@
 )]
 
 mod arrows;
+mod faults;
 mod hostile;
 mod load;
 mod naive;

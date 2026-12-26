@@ -3,7 +3,7 @@
 
 //! All groups together, and what a host sees of them (docs/architecture.md, sections 4.2, 6 and 9).
 
-use crate::group::{Advance, Group};
+use crate::group::Group;
 use crate::load::{load, Loaded, Names};
 use crate::log::{Entry, Fnv, Trace, What};
 use crate::{
@@ -282,8 +282,8 @@ impl Kernel {
             let mut paused = false;
             for group in &mut state.groups {
                 let cores = &mut cores[group.cores.clone()];
-                if group.advance(cores, target, &mut work, share) == Advance::Paused {
-                    paused = true;
+                paused = group.advance(cores, target, &mut work, share);
+                if paused {
                     break;
                 }
             }
@@ -536,5 +536,50 @@ impl State {
                 });
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{Behaviour, Causes, Ctx, Delay, PartSpec};
+
+    /// Gives out a hundred bytes every microsecond.
+    #[derive(Clone)]
+    struct Chatter;
+
+    impl Behaviour for Chatter {
+        fn react(&mut self, _why: &Causes, ctx: &mut Ctx<'_>) {
+            (0..100).for_each(|byte| ctx.serial(0, byte));
+            ctx.wake(0, Delay::new(Span::from_us(1)));
+        }
+
+        fn boxed_clone(&self) -> Box<dyn Behaviour> {
+            Box::new(Chatter)
+        }
+    }
+
+    /// Between two closings lie 16 ms, in which a circuit can write millions of entries. They are only
+    /// in order when all groups have come as far, and must not pile up until then.
+    #[test]
+    fn the_log_stays_small_however_much_happens() {
+        let part = |id| PartSpec::behaviour(id, Vec::new(), Box::new(Chatter));
+        let netlist = Netlist {
+            parts: vec![part("a"), part("b")],
+            ..Netlist::default()
+        };
+        let mut kernel = Kernel::new(netlist, &Options::default()).unwrap();
+        let end = SimTime::ZERO.after(Span::from_ms(15));
+        assert_eq!(
+            kernel.run_until(end, Work::new(u64::MAX)),
+            RunStatus::Reached
+        );
+        let mut bytes = Vec::new();
+        assert_eq!(kernel.serial(PartIx(1), 0, 0, &mut bytes), 15_001 * 100);
+        assert_eq!(bytes.len(), 1 << 20);
+        let sizes = kernel.state.groups.iter().map(|g| g.log.capacity());
+        // A Vec doubles when it grows.
+        assert!(sizes.max() <= Some(2 * (LOG_ENTRIES / 2 + 100)));
+        assert!(kernel.state.log.capacity() <= 2 * (LOG_ENTRIES + 200));
     }
 }
