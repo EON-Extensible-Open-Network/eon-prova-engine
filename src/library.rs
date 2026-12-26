@@ -245,6 +245,17 @@ impl<'a> Builder<'a> {
     /// The part itself, as one element between two pins: a resistor, a junction, a switch or a source.
     /// The first pin is the anode or plus. It is element 0 of the part.
     pub fn add_element(&mut self, pins: [&str; 2], what: Conductor, most_amps: Option<f64>) {
+        self.add_rated(pins, what, most_amps, None);
+    }
+
+    /// The same, with the most volts that a junction stands in reverse.
+    pub(crate) fn add_rated(
+        &mut self,
+        pins: [&str; 2],
+        what: Conductor,
+        most_amps: Option<f64>,
+        most_reverse: Option<f64>,
+    ) {
         let pins = pins.map(|name| PinSpec {
             name: name.into(),
             role: PinRole::Io,
@@ -255,6 +266,7 @@ impl<'a> Builder<'a> {
             b: 1,
             what,
             most_amps,
+            most_reverse,
         };
         let part = eon_prova_kernel::PartSpec::metal(self.id(), pins.into(), Vec::new());
         self.add(part.elements(vec![element]));

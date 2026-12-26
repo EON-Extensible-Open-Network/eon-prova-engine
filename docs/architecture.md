@@ -561,7 +561,7 @@ impl Ctx<'_> {
 
 *As built:* there is no `PartDef`. A type is a function that adds kernel parts through a `Builder`, and `model_card`
 gives its card. `resistor`, `led`, the three breadboards (columns of five and four unbroken rails; 30, 63 and 17
-columns, estimated) and `unsupported` are there. The `ReversedPart` warning is not. An Uno's pins also answer to
+columns, estimated) and `unsupported` are there. An Uno's pins also answer to
 `D0` to `D13`, `GND`, `SDA` and `SCL`; the circuit has only the main names.
 
 `Causes` is a few bit sets behind methods, so that a new kind of cause is not a change for existing parts. A part with a behaviour has at most 64 pins, 32
@@ -772,7 +772,7 @@ has the Turkish and English text. It is raised once per cause.
 | `SupplyOverload` | error, pauses | rail current, summed at each view closing, above what the board can give; a button shorting 5 V to GND |
 | `PinOverVoltage` | error | a pin outside its supply range (5 V into a 3.3 V board, 9 V into A0) |
 | `OutputConflict` | error | two outputs against each other |
-| `FloatingInput`, `FastOscillation`, `ReversedPart` | warning | §2.1; §1.2; LED or polarised capacitor in reverse |
+| `FloatingInput`, `FastOscillation`, `ReversedPart` | warning | §2.1; §1.2; LED or polarised capacitor in reverse (below) |
 | `NotPowered`, `GroundsNotWired` | warning | a chip without supply; two boards without a common wire |
 | `StackIntoRegisters`, `WildStore` | warning | runaway firmware: SP below RAM, a store past RAM |
 | `BadOpcode` | warning | the first undefined instruction (BREAK is one of the chip's); values: flash address in bytes, word |
@@ -780,7 +780,13 @@ has the Turkish and English text. It is raised once per cause.
 
 *As built:* `PinOverCurrent` is looked for when an island is solved and when a pin wired straight to a fixed voltage
 changes; a bare net costs nothing for it. `LedOverCurrent` and `PinOverCurrent` are the two of these that the
-circuits with parts raise.
+circuits with parts raise, with `ReversedPart`.
+
+`ReversedPart` for an LED: when its island is solved, the cathode is more than **4 V** above the anode and both ends are
+firmly held; once per LED, values: the volts and 4. The usual rating is 5 V (estimated), which a reversed LED on a 5 V
+pin only reaches, so the limit is lower. A right LED that blinks has 0 V or more forward, and of two LEDs back to back
+the blocking one has the forward voltage of the other: about 3.5 V at most (blue, no resistor). A reversed LED on a
+3.3 V circuit is not found. No capacitor yet.
 
 Nothing burns in v0: models keep their equations beyond their range and the diagnostic says they are beyond it.
 

@@ -140,6 +140,7 @@ pub(crate) struct Wired {
     pub b: u16,
     pub what: Element,
     pub most_amps: Option<f64>,
+    pub most_reverse: Option<f64>,
     pub island: u32,
     /// The number in the circuit of the island.
     pub number: u32,
@@ -553,6 +554,7 @@ impl Group {
         }
         if settled == Settled::Solved {
             self.check_drives(t, number);
+            self.check_reverse(t, number);
         }
     }
 
@@ -561,6 +563,29 @@ impl Group {
             let pin = self.islands[number as usize].drives[place];
             let amps = self.islands[number as usize].amps(place as u32).abs();
             self.check_amps(t, pin, amps);
+        }
+    }
+
+    /// Reports junctions that stand against more than they are rated for. A remembered state has been looked
+    /// at when it was solved.
+    fn check_reverse(&mut self, t: SimTime, number: u32) {
+        let island = &self.islands[number as usize];
+        for &watched in &island.watched {
+            let element = &self.elements[watched as usize];
+            let most = element.most_reverse.unwrap_or(f64::INFINITY);
+            let Some(volts) = island.reverse(element.number).filter(|&v| v > most) else {
+                continue;
+            };
+            self.log.push(Entry {
+                at: t,
+                part: self.parts[element.part as usize].ix,
+                what: What::Diagnostic(Diagnostic {
+                    code: Diagnostic::REVERSED_PART,
+                    severity: Severity::Warning,
+                    pins: vec![element.a, element.b],
+                    values: vec![volts, most],
+                }),
+            });
         }
     }
 

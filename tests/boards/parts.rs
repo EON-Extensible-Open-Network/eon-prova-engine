@@ -245,7 +245,56 @@ fn an_led_has_the_voltage_of_its_colour_and_conducts_one_way() {
     let mut simulation = simulation(&reversed);
     run(&mut simulation, ms(50));
     assert!(simulation.element("led1", 0).unwrap().amps.abs() < 1e-9);
-    assert_eq!(raised(&simulation), []);
+    let found = raised(&simulation);
+    assert_eq!(found.len(), 1, "{found:?}");
+    assert_eq!((found[0].0, found[0].2), (Diagnostic::REVERSED_PART, 4.0));
+    // The LED beside pin 13 takes 5 uA through the 25 ohm of the pin.
+    near(found[0].1, 5.0, 1e-4);
+}
+
+#[test]
+fn a_reversed_led_is_said_once_and_a_right_one_never() {
+    let blinking = "sbi 0x04, 5\n loop: sbi 0x03, 5\n rjmp loop";
+    for color in ["red", "blue"] {
+        for ohms in [Some(220.0), None] {
+            let mut right = blink(color, ohms, blinking);
+            let mut reversed = right.clone();
+            reversed.connections.retain(|w| w.1.part != "led1");
+            let wires = match ohms {
+                Some(_) => ["bb1:15d led1:C", "bb1:16d led1:A"],
+                None => ["bb1:10d led1:C", "bb1:16d led1:A"],
+            };
+            reversed.connections.extend(wires.map(wire));
+            // Two back to back, between the same two holes.
+            let mut pair = right.clone();
+            pair.parts
+                .push(PartSpec::new("led2", "led").with("color", color));
+            let wires = match ohms {
+                Some(_) => ["bb1:15c led2:C", "bb1:16c led2:A"],
+                None => ["bb1:10c led2:C", "bb1:16c led2:A"],
+            };
+            pair.connections.extend(wires.map(wire));
+            let told = |circuit: &Circuit| {
+                let mut simulation = simulation(circuit);
+                run(&mut simulation, ms(40));
+                let all = simulation.diagnostics().iter();
+                all.filter(|d| d.what.code == Diagnostic::REVERSED_PART)
+                    .count()
+            };
+            assert_eq!(told(&right), 0, "{color} {ohms:?}");
+            assert_eq!(told(&pair), 0, "pair {color} {ohms:?}");
+            assert_eq!(told(&reversed), 1, "reversed {color} {ohms:?}");
+            // Between pin 13 and 5 V it conducts while the pin is low.
+            right.connections[2] = wire("bb1:16e uno:5V");
+            right.connections.retain(|w| w.1.part != "led1");
+            let wires = match ohms {
+                Some(_) => ["bb1:15d led1:C", "bb1:16d led1:A"],
+                None => ["bb1:10d led1:C", "bb1:16d led1:A"],
+            };
+            right.connections.extend(wires.map(wire));
+            assert_eq!(told(&right), 0, "active low {color} {ohms:?}");
+        }
+    }
 }
 
 #[test]

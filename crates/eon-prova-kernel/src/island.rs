@@ -6,7 +6,9 @@
 
 use crate::net::MAX_VOLTS;
 use crate::Work;
-use eon_prova_analog::{solve, Circuit, Element, Held, Junction, Solution, Unsolved, MOST_OHMS};
+use eon_prova_analog::{
+    solve, Circuit, Element, Held, Junction, Node, Solution, Unsolved, MOST_OHMS,
+};
 use eon_prova_time::SimTime;
 
 /// Something in a part that conducts between two of its pins.
@@ -20,6 +22,9 @@ pub struct ElementSpec {
     /// More amperes than this, as the mean between two view closings, are reported
     /// ([`crate::Diagnostic::LED_OVER_CURRENT`]).
     pub most_amps: Option<f64>,
+    /// More volts than this from `b` to `a`, against a junction, are reported
+    /// ([`crate::Diagnostic::REVERSED_PART`]).
+    pub most_reverse: Option<f64>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -106,6 +111,8 @@ pub(crate) struct Island {
     /// The pins that can drive one of the nets. They are the first inputs and elements of the circuit.
     pub drives: Vec<u32>,
     pub touched: bool,
+    /// Elements of the group that have a `most_reverse`.
+    pub watched: Vec<u32>,
     circuit: Circuit,
     inputs: Vec<Input>,
     /// The element of the circuit that an input belongs to.
@@ -151,6 +158,7 @@ impl Island {
             now: None,
             since: SimTime::ZERO,
             touched: false,
+            watched: Vec::new(),
             nets,
             drives,
             circuit,
@@ -228,6 +236,22 @@ impl Island {
         self.present().map_or(0.0, |s| s.amps[element as usize])
     }
 
+    /// The volts from the cathode to the anode of a junction of the circuit, if both ends are firmly held.
+    pub fn reverse(&self, element: u32) -> Option<f64> {
+        let Element::Junction { anode, cathode, .. } = self.circuit.elements[element as usize]
+        else {
+            return None;
+        };
+        let volts = |node| match node {
+            Node::Fixed(volts) => Some(volts),
+            Node::Net(n) => {
+                let (volts, held) = self.net(n as usize);
+                (held == Held::Firmly).then_some(volts)
+            }
+        };
+        Some(volts(cathode)? - volts(anode)?)
+    }
+
     pub fn since(&self) -> SimTime {
         self.since
     }
@@ -258,7 +282,6 @@ impl Island {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use eon_prova_analog::Node;
     use Settled::{Remembered, Same, Solved};
 
     /// A pin with 25 ohms, 220 ohms and an LED to ground.

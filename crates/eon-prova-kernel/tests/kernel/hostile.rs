@@ -277,6 +277,7 @@ fn wild_elements(random: &mut Random, pins: usize) -> Vec<ElementSpec> {
                 }),
             },
             most_amps: [None, Some(0.0), Some(0.02)][random.below(3)],
+            most_reverse: None,
         });
     }
     elements

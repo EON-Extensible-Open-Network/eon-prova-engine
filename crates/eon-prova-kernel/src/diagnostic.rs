@@ -31,6 +31,9 @@ impl Diagnostic {
     /// without a resistor. Values: that mean and the most it stands, in amperes. Looked for until it is
     /// found once.
     pub const LED_OVER_CURRENT: &'static str = "LedOverCurrent";
+    /// An LED stands against more volts in reverse than it is rated for: it is the wrong way round. Values:
+    /// those volts and the most it stands. Looked for when an island is solved.
+    pub const REVERSED_PART: &'static str = "ReversedPart";
     /// A pin drives more current than it stands ([`crate::PartSpec::most_amps`]). Values: both, in amperes.
     /// Looked for when an island is solved, and when a pin that is wired straight to a fixed voltage changes.
     pub const PIN_OVER_CURRENT: &'static str = "PinOverCurrent";

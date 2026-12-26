@@ -398,7 +398,9 @@ fn check(netlist: &Netlist, limits: &Limits) -> Result<(), LoadError> {
                 pin.is_none_or(|p| p.role == PinRole::Observer)
             };
             // False for NaN.
-            let most = spec.most_amps.is_none_or(|most| most >= 0.0);
+            let most = [spec.most_amps, spec.most_reverse]
+                .iter()
+                .all(|most| most.is_none_or(|most| most >= 0.0));
             if looks(spec.a) || looks(spec.b) || !most {
                 let part = part.id.clone();
                 return Err(LoadError::Element { part, element });
@@ -752,6 +754,7 @@ impl Building {
                 b: e.b,
                 what,
                 most_amps: e.most_amps,
+                most_reverse: e.most_reverse,
                 island: 0,
                 number: 0,
                 place: changes.then_some(0),
@@ -921,7 +924,7 @@ impl Building {
             });
         }
         let mut elements = self.elements;
-        let islands = Building::islands(
+        let mut islands = Building::islands(
             &mut elements,
             &self.parts,
             &mut pins,
@@ -930,6 +933,11 @@ impl Building {
             limits,
             names,
         )?;
+        for (number, e) in (0..).zip(&elements) {
+            if e.most_reverse.is_some() {
+                islands[e.island as usize].watched.push(number);
+            }
+        }
         let metered = (0..).zip(&elements).filter(|(_, e)| e.most_amps.is_some());
         let start = cores.len();
         cores.extend(self.cores);

@@ -11,6 +11,9 @@ use crate::{Builder, LoadError};
 
 /// More than this as a mean between two view closings is reported.
 const MOST_AMPS: f64 = 0.02;
+/// More than this in reverse is reported: below the rated 5 V, so that a pin of 5 V is found, and above
+/// what a second LED the other way round can hold it to.
+const MOST_REVERSE: f64 = 4.0;
 const EMISSION: f64 = 2.0;
 const OHMS: f64 = 12.0;
 
@@ -37,6 +40,11 @@ pub(super) const CARD: ModelCard = ModelCard {
         ),
         ("Is", "from the forward voltage, n and Rs", "estimated"),
         ("maximum mean current", "20 mA", "estimated"),
+        (
+            "reverse voltage that is reported",
+            "4 V",
+            "estimated: the usual rating is 5 V",
+        ),
     ],
     validation: Validation::Ngspice { tolerance: "1e-4" },
 };
@@ -83,6 +91,6 @@ pub(crate) fn build(part: &mut Builder<'_>) -> Result<(), LoadError> {
         breakdown: None,
     };
     let what = Conductor::Junction(junction);
-    part.add_element(["A", "C"], what, Some(MOST_AMPS));
+    part.add_rated(["A", "C"], what, Some(MOST_AMPS), Some(MOST_REVERSE));
     Ok(())
 }

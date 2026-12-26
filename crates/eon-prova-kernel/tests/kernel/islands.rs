@@ -24,6 +24,7 @@ fn element(a: u16, b: u16, what: Conductor) -> ElementSpec {
         b,
         what,
         most_amps: None,
+        most_reverse: None,
     }
 }
 
