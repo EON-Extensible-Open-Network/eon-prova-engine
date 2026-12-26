@@ -559,6 +559,10 @@ impl Ctx<'_> {
 }
 ```
 
+*As built:* there is no `PartDef`. A type is a function that adds kernel parts through a `Builder`, and `model_card`
+gives its card. `resistor`, `led`, the three breadboards (columns of five and four unbroken rails; 30, 63 and 17
+columns, estimated) and `unsupported` are there. Pin aliases (`D13`) and the `ReversedPart` warning are not.
+
 `Causes` is a few bit sets behind methods, so that a new kind of cause is not a change for existing parts. A part with a behaviour has at most 64 pins, 32
 timers and 32 controls; parts that are only metal and elements have no such limit (a breadboard has 830 points).
 
@@ -773,6 +777,10 @@ has the Turkish and English text. It is raised once per cause.
 | `BadOpcode` | warning | the first undefined instruction (BREAK is one of the chip's); values: flash address in bytes, word |
 | `AdcNotSimulated`, `SpiNotSimulated`, `TwiNotSimulated` | warning | the first use of a unit that is not simulated yet; pins: the channel's, if it is a pin; the four of SPI; SDA and SCL |
 
+*As built:* `PinOverCurrent` is looked for when an island is solved and when a pin wired straight to a fixed voltage
+changes; a bare net costs nothing for it. `LedOverCurrent` and `PinOverCurrent` are the two of these that the
+circuits with parts raise.
+
 Nothing burns in v0: models keep their equations beyond their range and the diagnostic says they are beyond it.
 
 **Untrusted input.** Projects, firmware and later chips are hostile until parsed. Every length is checked before allocation. Starting limits, all in
@@ -884,6 +892,9 @@ resistor and the diode.
 5. Low again: state 1 is found in memory. From here on no solve ever happens.
 6. At each view closing the LED's integral grows by picoseconds in state × current of that state; the window divides the difference of two frames by their
    distance. The scope's ring has two points per edge.
+*As built:* the red LED has 2.0 V at 20 mA and 1.9 V at 12.7 mA (n = 2, 12 Ω, estimated), and ngspice agrees:
+12.70 mA, 4.68 V.
+
 7. Without the scope, steps 1–6 are the same operations on the same data: O1 kept its pin out of every list.
 
 ### (b) `analogWrite(9, 128)` → 10 kΩ → 1 µF → A0, read by `analogRead`

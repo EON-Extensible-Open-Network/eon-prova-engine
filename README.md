@@ -11,11 +11,12 @@ to WebAssembly, a browser. How it is put together:
 [docs/architecture.md](docs/architecture.md).
 
 **Status: pre-alpha.** It runs compiled Arduino Uno programs: digital pins, timers, PWM, the
-serial port, and two boards joined by wires or logic gates. On 26 Arduino programs the
+serial port, two boards joined by wires or logic gates, and resistors, LEDs and breadboards with
+the voltages and currents in them. On 26 Arduino programs the
 emulated chip behaves as avr8js does (`oracle/`); that is a comparison with another
 simulator, not with a real board.
 
-**Not simulated yet:** voltages and currents (an LED, a resistor, a capacitor), and devices
+**Not simulated yet:** capacitors and everything else that changes with time, and devices
 on the ADC, SPI and I2C: the ADC reads 0 V and nothing answers on the two buses. There is no
 release and the interface of the library still changes.
 
