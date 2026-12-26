@@ -1,0 +1,22 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 EON contributors
+
+//! avr8js 0.21.1 has 264 tests besides those of its assembler. Every spec file here has as many tests as
+//! the original, less those that its head names and gives a reason for.
+
+/// Spec file, its port, tests in the original, tests without a counterpart.
+const SPECS: [(&str, &str, usize, usize); 5] = [
+    ("cpu/cpu", include_str!("cpu.rs"), 6, 0),
+    ("cpu/instruction", include_str!("instruction.rs"), 97, 0),
+    ("cpu/interrupt", include_str!("interrupt.rs"), 2, 0),
+    ("peripherals/gpio", include_str!("gpio.rs"), 22, 1),
+    ("peripherals/timer", include_str!("timer.rs"), 55, 0),
+];
+
+#[test]
+fn every_test_of_the_original_is_ported() {
+    for (spec, port, original, without) in SPECS {
+        let tests = port.lines().filter(|line| *line == "#[test]").count();
+        assert_eq!(tests + without, original, "{spec}.spec.ts");
+    }
+}

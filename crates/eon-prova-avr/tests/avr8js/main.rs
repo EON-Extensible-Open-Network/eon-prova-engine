@@ -10,5 +10,6 @@ mod cpu;
 mod gpio;
 mod instruction;
 mod interrupt;
+mod spec_count;
 mod support;
 mod timer;

@@ -121,6 +121,11 @@ impl Watchdog {
         }
     }
 
+    /// The cycle in which its time is over, if it is enabled.
+    pub fn timeout(&self) -> u64 {
+        self.timeout
+    }
+
     pub fn enabled(&self) -> bool {
         self.enabled
     }

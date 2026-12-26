@@ -4,7 +4,7 @@
 
 //! avr8js' `cpu/instruction.spec.ts`. The comment above each test is the original name.
 
-use eon_prova_avr::Avr;
+use eon_prova_avr::{Avr, Watchdog, WATCHDOG};
 
 use crate::support::{program, set_word, word, SP, SREG};
 
@@ -1252,6 +1252,20 @@ fn should_execute_swap_r1_instruction() {
     assert_eq!(avr.cpu.pc, 1);
     assert_eq!(avr.cpu.cycles, 1);
     assert_eq!(avr.cpu.data[R1], 0x5a);
+}
+
+/// should execute `WDR` instruction and call `cpu.onWatchdogReset`
+///
+/// The original's callback is how WDR reaches the watchdog, which starts to count again.
+#[test]
+fn should_execute_wdr_instruction_and_call_cpu_on_watchdog_reset() {
+    let mut avr = load("WDR");
+    avr.add_watchdog(WATCHDOG);
+    let start = |avr: &Avr| avr.watchdog.as_ref().map(Watchdog::timeout);
+    avr.cpu.cycles = 5;
+    assert_eq!(start(&avr), Some(0));
+    avr.instruction();
+    assert_eq!(start(&avr), Some(5 + 16 * 16_000)); // 16 ms
 }
 
 /// should execute `XCH Z, r21` instruction
