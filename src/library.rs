@@ -52,6 +52,8 @@ pub(crate) struct Names {
     pub pins: BTreeMap<PinRef, PinRef>,
     /// Part and control.
     pub controls: BTreeMap<(String, String), (String, u8)>,
+    /// Other names of pins, and the pin that each stands for.
+    pub aliases: BTreeMap<PinRef, PinRef>,
     /// Parts whose pins are headers of a board.
     pub boards: BTreeSet<String>,
     /// Header pins of a board that are rails.
@@ -60,6 +62,13 @@ pub(crate) struct Names {
     pub supplies: BTreeSet<PinRef>,
     /// The serial port that a monitor shows.
     pub monitors: BTreeMap<String, (String, u8)>,
+}
+
+impl Names {
+    /// The pin that this name stands for.
+    pub fn canonical<'a>(&'a self, pin: &'a PinRef) -> &'a PinRef {
+        self.aliases.get(pin).unwrap_or(pin)
+    }
 }
 
 /// Everything that has been built so far.
@@ -309,6 +318,12 @@ impl<'a> Builder<'a> {
         self.wire(("", outside), (part, inside));
         let (outside, inside) = (self.pin(("", outside)), self.pin((part, inside)));
         self.into.names.pins.insert(outside, inside);
+    }
+
+    /// `other` is another name of the pin `name` of the part itself, for connections, probes and readings.
+    pub(crate) fn alias(&mut self, other: &str, name: &str) {
+        let (other, name) = (self.pin(("", other)), self.pin(("", name)));
+        self.into.names.aliases.insert(other, name);
     }
 
     /// These headers of the part itself are rails.

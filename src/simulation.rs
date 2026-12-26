@@ -109,6 +109,14 @@ impl Simulation {
         if let Some((part, _)) = programs.pop_first() {
             return Err(wrong_program(part, ProgramProblem::NoChip));
         }
+        // The kernel knows the main names only.
+        for (a, b) in &mut assembly.netlist.wires {
+            for pin in [a, b] {
+                if let Some(name) = assembly.names.aliases.get(pin) {
+                    pin.clone_from(name);
+                }
+            }
+        }
         let wires = if assembly.names.boards.is_empty() {
             Vec::new()
         } else {
@@ -177,6 +185,7 @@ impl Simulation {
     /// pins of one of these rails are one piece of metal, so each answers with the total. `None`: there is
     /// no such pin, or several supplies share the current in a way that ideal ones do not know.
     pub fn pin_amps(&self, pin: &PinRef) -> Option<f64> {
+        let pin = self.names.canonical(pin);
         let (part, number) = self.place(pin)?;
         if !self.names.boards.contains(&pin.part) {
             return self.kernel.pin_amps(part, number);
@@ -206,6 +215,7 @@ impl Simulation {
     }
 
     fn place(&self, pin: &PinRef) -> Option<(PartIx, u16)> {
+        let pin = self.names.canonical(pin);
         let part = self.kernel.part(&pin.part)?;
         Some((part, self.kernel.pin(part, &pin.pin)?))
     }
@@ -218,6 +228,7 @@ impl Simulation {
     /// From now on the last `depth` changes of the level of a pin are kept. A pin of a board is the one of the
     /// chip behind it.
     pub fn probe(&mut self, pin: &PinRef, depth: usize) -> Result<ProbeId, ProbeError> {
+        let pin = self.names.canonical(pin);
         let pin = self.names.pins.get(pin).unwrap_or(pin);
         let part = self.kernel.part(&pin.part);
         let place = part.and_then(|part| Some((part, self.kernel.pin(part, &pin.pin)?)));

@@ -561,7 +561,8 @@ impl Ctx<'_> {
 
 *As built:* there is no `PartDef`. A type is a function that adds kernel parts through a `Builder`, and `model_card`
 gives its card. `resistor`, `led`, the three breadboards (columns of five and four unbroken rails; 30, 63 and 17
-columns, estimated) and `unsupported` are there. Pin aliases (`D13`) and the `ReversedPart` warning are not.
+columns, estimated) and `unsupported` are there. The `ReversedPart` warning is not. An Uno's pins also answer to
+`D0` to `D13`, `GND`, `SDA` and `SCL`; the circuit has only the main names.
 
 `Causes` is a few bit sets behind methods, so that a new kind of cause is not a change for existing parts. A part with a behaviour has at most 64 pins, 32
 timers and 32 controls; parts that are only metal and elements have no such limit (a breadboard has 830 points).

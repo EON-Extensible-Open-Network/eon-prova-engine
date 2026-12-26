@@ -115,6 +115,46 @@ fn a_resistor_and_an_led_give_the_numbers_of_the_design() {
 }
 
 #[test]
+fn the_other_names_of_a_pin_are_the_same_pin() {
+    let main = blink("red", Some(220.0), TOGGLE);
+    let mut other = main.clone();
+    other.connections[0] = wire("bb1:10a uno:D13");
+    other.connections[2] = wire("bb1:16e uno:GND");
+    let mut both = [main, other].map(|c| simulation(&c));
+    let [main, other] = &mut both;
+    let probes = [
+        main.probe(&at("uno:13"), 8).unwrap(),
+        other.probe(&at("uno:D13"), 8).unwrap(),
+    ];
+    run(main, us(10));
+    run(other, us(10));
+    assert_eq!(main.trace_hash(), other.trace_hash());
+    let mut edges = [Vec::new(), Vec::new()];
+    main.edges(probes[0], 0, &mut edges[0]);
+    other.edges(probes[1], 0, &mut edges[1]);
+    assert!(!edges[0].is_empty());
+    assert_eq!(edges[0], edges[1]);
+    for (name, alias) in [
+        ("uno:13", "uno:D13"),
+        ("uno:0", "uno:D0"),
+        ("uno:GND.1", "uno:GND"),
+        ("uno:A4", "uno:SDA"),
+        ("uno:A5", "uno:SCL"),
+    ] {
+        assert!(other.pin(&at(name)).is_some(), "{name}");
+        assert_eq!(other.pin(&at(alias)), other.pin(&at(name)), "{alias}");
+        assert_eq!(
+            other.pin_amps(&at(alias)),
+            other.pin_amps(&at(name)),
+            "{alias}"
+        );
+    }
+    for none in ["uno:D14", "bb1:D13", "uno/mcu:D13"] {
+        assert_eq!(other.pin(&at(none)), None, "{none}");
+    }
+}
+
+#[test]
 fn a_supply_header_gives_what_the_parts_take() {
     let mut circuit = blink("red", Some(220.0), HIGH);
     circuit.connections[0] = wire("bb1:10a uno:5V");

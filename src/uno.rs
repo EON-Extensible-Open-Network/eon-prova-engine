@@ -7,6 +7,7 @@
 //! | Part | What |
 //! |---|---|
 //! | `uno` | headers: `0` to `13`, `A0` to `A5`, `A4.2`, `A5.2`, `AREF`, `IOREF`, `RESET`, `3.3V`, `5V`, `VIN`, `GND.1` to `GND.3` |
+//! | `uno`, other names | `D0` to `D13`, `GND` (`GND.1`), `SDA` (`A4.2`), `SCL` (`A5.2`) |
 //! | `uno/mcu` | the `ATmega328P` |
 //! | `uno/usb` | the serial bridge to the computer. Its bytes are the serial monitor |
 //! | `uno/l` | the LED beside pin 13. View 0 is its level |
@@ -54,6 +55,14 @@ pub(crate) fn build(board: &mut Builder<'_>) -> Result<(), LoadError> {
     board.rails(rails);
     board.add(PartSpec::metal(board.id(), header, joins));
 
+    // As sketches and printed boards call them (eon-prova-spec, docs/project.md and wokwi.md). The two I2C
+    // headers beside `AREF` are those of A4 and A5.
+    for number in 0..14 {
+        board.alias(&format!("D{number}"), &number.to_string());
+    }
+    for (other, name) in [("GND", "GND.1"), ("SDA", "A4.2"), ("SCL", "A5.2")] {
+        board.alias(other, name);
+    }
     board.add_atmega328p("mcu")?;
     for (outside, inside) in PORTS
         .into_iter()
