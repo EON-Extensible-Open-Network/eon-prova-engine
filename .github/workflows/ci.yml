@@ -82,3 +82,45 @@ jobs:
             fi
           done < <(git rev-list "$base..$head")
           exit $missing
+
+  # The committed records of oracle/ come out of the pinned emulator, compiler and
+  # sketches again. The versions and checksums are those of oracle/toolchain.json.
+  oracle:
+    name: oracle records reproduce
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: oracle
+    env:
+      ARDUINO_CLI: ${{ github.workspace }}/../arduino/arduino-cli
+      ARDUINO_CLI_CONFIG: ${{ github.workspace }}/../arduino/arduino-cli.yaml
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '26.13.1'
+      - name: arduino-cli and the AVR core, pinned
+        run: |
+          set -euo pipefail
+          home="$(dirname "$ARDUINO_CLI")"
+          mkdir -p "$home"
+          curl -fsSL -o "$home/cli.tar.gz" https://github.com/arduino/arduino-cli/releases/download/v1.6.1/arduino-cli_1.6.1_Linux_64bit.tar.gz
+          echo "dfc19ec8da960ac5ab8b527a8964ce1ba9252b29bf025971c496efc3294f24c4  $home/cli.tar.gz" | sha256sum -c -
+          tar -xzf "$home/cli.tar.gz" -C "$home" arduino-cli
+          printf 'directories:\n  data: %s/data\n  downloads: %s/downloads\n  user: %s/user\n' "$home" "$home" "$home" > "$ARDUINO_CLI_CONFIG"
+          "$ARDUINO_CLI" core update-index --config-file "$ARDUINO_CLI_CONFIG"
+          "$ARDUINO_CLI" core install arduino:avr@1.8.8 --config-file "$ARDUINO_CLI_CONFIG"
+          cd "$home/downloads/packages"
+          sha256sum -c - <<'SUMS'
+          a234c2a43dcd01ce54be665806f183b8e6ec4e966d2e3e0c3358b63023d6390c  avr-1.8.8.tar.bz2
+          bd8c37f6952a2130ac9ee32c53f6a660feb79bee8353c8e289eb60fdcefed91e  avr-gcc-7.3.0-atmel3.6.1-arduino7-x86_64-pc-linux-gnu.tar.bz2
+          SUMS
+      - run: npm ci
+      - run: node build.mjs --twice
+      - run: node check.mjs
+      - run: node variants.mjs --check
+      - run: node coverage.mjs --check
+      # All sketches take about 25 minutes; these cover every check.
+      - run: node selfcheck.mjs
+        env:
+          SKETCHES: blink,cov_timers,cov_twi,i2c_registers,melody,servo_knob
