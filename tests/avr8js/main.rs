@@ -5,9 +5,9 @@
 //! same serial bytes, at the same times. Here everything goes over the nets. The bytes are heard bit by bit
 //! by the serial bridge of the board, and those that come in are sent bit by bit to the pin of the chip.
 //!
-//! **What the time of a byte is.** avr8js stamps a byte when the program writes it to UDR. In the same
-//! cycle the start bit begins on the pin, so its stamp is [`SerialByte::began`], the falling edge of the
-//! start bit. The board knows the byte 9.5 bits later, in the middle of the stop bit.
+//! **What the time of a byte is.** The record has the cycle at which the frame begins, which is
+//! [`SerialByte::began`], the falling edge of the start bit: the write to UDR, or for a byte that waited in
+//! UDR the end of the frame before it. The board knows the byte 9.5 bits later, in the middle of the stop bit.
 //!
 //! The Arduino programs have to be built first (`oracle/README.md`). Without `oracle/build` only the one in
 //! the repository is compared. With `EON_PROVA_ORACLE=<folder>`, or with that folder, a program that is
@@ -301,7 +301,8 @@ fn compare(program: &Program) -> (usize, usize) {
     let monitor = simulation.monitor("uno").unwrap();
     simulation.serial(monitor, 0, &mut bytes);
     let sent: Vec<_> = record.events.iter().filter(|e| e.kind == 2).collect();
-    let recorded: Vec<(u64, u8)> = sent.iter().map(|e| (cycle(e.cycle).ps(), e.b)).collect();
+    let recorded = record.frames.iter().zip(&sent);
+    let recorded: Vec<(u64, u8)> = recorded.map(|(&n, e)| (cycle(n).ps(), e.b)).collect();
     let found = bytes.iter().filter(|b| b.began < end);
     let found: Vec<(u64, u8)> = found.map(|b| (b.began.ps(), b.byte)).collect();
     let compared = if name == ONLY_PINS { 0 } else { found.len() };

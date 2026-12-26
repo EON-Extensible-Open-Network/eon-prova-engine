@@ -120,8 +120,11 @@ export class Machine {
     const { avr8js } = this;
     const usart = new avr8js.AVRUSART(this.cpu, avr8js.usart0Config, CLOCK_HZ);
     this.usart = usart;
-    usart.onByteTransmit = (byte) => {
-      this.#log(EV.TX, 0, byte, this.cpu.data[0xc1] & 1); // TXB8 in UCSR0B
+    // `began`: where the frame begins. Only the patched variant says it, and it is earlier than now for a byte
+    // that waited in UDR: its event runs at the end of an instruction.
+    usart.onByteTransmit = (byte, began = this.cpu.cycles) => {
+      const ninth = this.cpu.data[0xc1] & 1; // TXB8 in UCSR0B
+      this.#log(EV.TX, 0, byte, ninth, this.cpu.cycles - began);
     };
     usart.onRxComplete = () => this.#log(EV.RX_DONE, 0, usart.rxByte);
   }

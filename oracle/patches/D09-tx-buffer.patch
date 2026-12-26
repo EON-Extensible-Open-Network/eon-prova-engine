@@ -3,6 +3,8 @@ waits there while the one before is shifted out: UDRE falls at the write and
 rises when the byte moves on, TXC when both are empty. A write while UDRE is
 clear is ignored, nothing is sent with TXEN clear, and what is pending when it
 is cleared is finished (ATmega328P datasheet 19.6, 19.10.1).
+A waiting byte goes on where the frame before it ends, not at the end of the
+instruction in which the event runs: onByteTransmit gets that cycle as well.
 
 Applies to avr8js 0.21.1, dist/cjs, on a copy under oracle/build/, after the patches with lower numbers.
 
@@ -74,7 +76,7 @@ SPDX-FileCopyrightText: 2026 EON contributors
 +    // Into the shift register at the cycle `start`; its end takes the byte that waits in UDR.
 +    transmit(value, start) {
 +        if (this.onByteTransmit) {
-+            this.onByteTransmit(value);
++            this.onByteTransmit(value, start);
 +        }
 +        if (this.onLineTransmit) {
 +            const ch = String.fromCharCode(value);

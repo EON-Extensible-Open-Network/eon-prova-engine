@@ -255,7 +255,7 @@ cycle, `u8` kind, `u8` a, `u8` b, `u8` c, `u32` d. Unused fields are 0.
 | Kind | Name | Fields |
 |---|---|---|
 | 1 | `PORT` | a port, b the value avr8js hands its listeners, c DDR |
-| 2 | `TX` | b byte, c `TXB8` |
+| 2 | `TX` | b byte, c `TXB8`, d cycles since the frame began |
 | 3 | `RX_OFFER` | b byte, c 1 if accepted |
 | 4 | `RX_DONE` | b byte |
 | 5 | `SPI_START` | b MOSI, c MISO |
@@ -275,6 +275,12 @@ cycle, `u8` kind, `u8` a, `u8` b, `u8` c, `u32` d. Unused fields are 0.
 **`FINL`**: `u64` instructions, `u64` cycles, `u32` pc, `u32` state hash, one
 `u16` logical counter per timer, `u32` length and `data` (the three `TCNT` bytes
 0), `u32` length and the EEPROM.
+
+An event's cycle is the one at which it was noted. A `TX` event of a byte that
+waited in UDR is noted after the instruction in which the frame before it ended,
+but its frame begins where that one ends (D9; datasheet 19.6.1): cycle − d, the
+cycle the event of avr8js was due. d is 0 for a byte that a write to UDR starts,
+and always in `original`.
 
 ### Example
 

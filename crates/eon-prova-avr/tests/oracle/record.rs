@@ -18,6 +18,10 @@ pub struct Record {
     pub spi_answers: Vec<u8>,
     pub blocks: Vec<Block>,
     pub events: Vec<Event>,
+    /// The cycle at which each serial byte sent began, in the order of the `TX` events. An event is stamped
+    /// after the instruction in which it ran; its `d` says how long before that the frame began.
+    #[allow(dead_code, reason = "read by the test of the boards")]
+    pub frames: Vec<u64>,
     pub last: Final,
 }
 
@@ -155,15 +159,21 @@ impl Record {
         r.section("EVNT");
         let events = r.list(|r| {
             let cycle = r.u64();
-            let [kind, a, b, c, _, _, _, _] = r.array();
-            Event {
+            let [kind, a, b, c, d0, d1, d2, d3] = r.array();
+            let event = Event {
                 cycle,
                 kind,
                 a,
                 b,
                 c,
-            }
+            };
+            (event, u32::from_le_bytes([d0, d1, d2, d3]))
         });
+        let sent = events.iter().filter(|(event, _)| event.kind == 2);
+        let frames = sent
+            .map(|&(event, late)| event.cycle - u64::from(late))
+            .collect();
+        let events = events.into_iter().map(|(event, _)| event).collect();
         r.section("FINL");
         let last = Final {
             instructions: r.u64(),
@@ -187,6 +197,7 @@ impl Record {
             spi_answers,
             blocks,
             events,
+            frames,
             last,
         }
     }
