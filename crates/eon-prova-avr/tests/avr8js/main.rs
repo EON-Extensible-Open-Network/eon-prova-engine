@@ -8,6 +8,7 @@
 
 mod adc;
 mod cpu;
+mod eeprom;
 mod gpio;
 mod instruction;
 mod interrupt;
