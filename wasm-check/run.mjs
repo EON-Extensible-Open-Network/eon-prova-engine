@@ -10,17 +10,25 @@ const built = new URL('target/wasm32-unknown-unknown/release/eon_prova_wasm_chec
 const { instance } = await WebAssembly.instantiate(await readFile(process.argv[2] ?? built), {});
 const hex = (value) => '0x' + BigInt.asUintN(64, value).toString(16).padStart(16, '0');
 
-const RUNS = 100;
-const expected = hex(instance.exports.expected_hash());
-let different = 0;
-let first = '';
-for (let run = 0; run < RUNS; run++) {
-  const hash = hex(instance.exports.one_run());
-  if (hash !== expected) {
-    different++;
-    first ||= `, first in run ${run}: ${hash}`;
+let failed = false;
+// The boards 100 times; a run with an island as often; the solver alone once.
+for (const [name, expectedOf, runOf, runs] of [
+  ['boards', 'expected_hash', 'one_run', 100],
+  ['island', 'expected_island_hash', 'island_run', 100],
+  ['solver', 'expected_solver_hash', 'solver_run', 1],
+]) {
+  const expected = hex(instance.exports[expectedOf]());
+  let different = 0;
+  let first = '';
+  for (let run = 0; run < runs; run++) {
+    const hash = hex(instance.exports[runOf]());
+    if (hash !== expected) {
+      different++;
+      first ||= `, first in run ${run}: ${hash}`;
+    }
   }
+  const result = different ? `${different} differ${first}` : 'all equal';
+  console.log(`wasm-check: ${name}, ${runs} runs, hash ${expected}, ${result}, Node ${process.version}`);
+  failed ||= different > 0;
 }
-const result = different ? `${different} differ${first}` : 'all equal';
-console.log(`wasm-check: ${RUNS} runs, hash ${expected}, ${result}, Node ${process.version}`);
-process.exitCode = different ? 1 : 0;
+process.exitCode = failed ? 1 : 0;

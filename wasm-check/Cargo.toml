@@ -21,5 +21,7 @@ publish = false
 crate-type = ["cdylib"]
 
 [dependencies]
+eon-prova-analog = { path = "../crates/eon-prova-analog" }
 eon-prova-avrasm = { path = "../crates/eon-prova-avrasm" }
 eon-prova-engine = { path = ".." }
+libm = "0.2.16"

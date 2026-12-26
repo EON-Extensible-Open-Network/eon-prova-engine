@@ -81,18 +81,9 @@ fn the_order_of_the_elements_means_nothing() {
     }
 }
 
-/// The answer of every fifth circuit, as one number. It has to be the same on every machine, and may
-/// change only with the equations or the method.
+/// Has to be the same on every machine.
 #[test]
 fn the_same_bits_everywhere() {
-    let mut random = Random(3);
-    let mut hash = 0xcbf2_9ce4_8422_2325_u64;
-    for _ in 0..500 {
-        for word in bits(&solve(&random.circuit(10)).unwrap()) {
-            for byte in word.to_le_bytes() {
-                hash = (hash ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3);
-            }
-        }
-    }
-    assert_eq!(hash, 0xdb97_57bb_018f_6265, "{hash:#x}");
+    let hash = same_bits();
+    assert_eq!(hash, SAME_BITS, "{hash:#x}");
 }

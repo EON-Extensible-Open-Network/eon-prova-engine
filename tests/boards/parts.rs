@@ -214,6 +214,12 @@ fn an_led_has_the_voltage_of_its_colour_and_conducts_one_way() {
 }
 
 #[test]
+fn a_run_with_an_island_has_the_hash_of_every_machine() {
+    let hash = crate::golden::island_run();
+    assert_eq!(hash, crate::golden::ISLAND_HASH, "{hash:#018x}");
+}
+
+#[test]
 fn a_hundred_runs_of_it_have_one_hash() {
     let circuit = blink("red", Some(220.0), TOGGLE);
     let hash = |_| {

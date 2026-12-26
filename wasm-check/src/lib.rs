@@ -8,6 +8,9 @@
 mod golden;
 #[path = "../../tests/boards/programs.rs"]
 mod programs;
+#[allow(dead_code, reason = "the tests use more of it")]
+#[path = "../../crates/eon-prova-analog/tests/circuits/random.rs"]
+mod random;
 
 #[no_mangle]
 pub extern "C" fn expected_hash() -> u64 {
@@ -18,4 +21,26 @@ pub extern "C" fn expected_hash() -> u64 {
 #[no_mangle]
 pub extern "C" fn one_run() -> u64 {
     golden::one_run()
+}
+
+/// A pin of a board with a resistor and an LED.
+#[no_mangle]
+pub extern "C" fn expected_island_hash() -> u64 {
+    golden::ISLAND_HASH
+}
+
+#[no_mangle]
+pub extern "C" fn island_run() -> u64 {
+    golden::island_run()
+}
+
+/// The solver alone, over 500 random circuits.
+#[no_mangle]
+pub extern "C" fn expected_solver_hash() -> u64 {
+    random::SAME_BITS
+}
+
+#[no_mangle]
+pub extern "C" fn solver_run() -> u64 {
+    random::same_bits()
 }

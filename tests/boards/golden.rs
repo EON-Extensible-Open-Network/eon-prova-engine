@@ -189,3 +189,25 @@ pub fn one_run() -> u64 {
     assert_eq!(simulation.diagnostics(), []);
     simulation.trace_hash()
 }
+
+pub const ISLAND_HASH: u64 = 0xd8a0_09f3_ad05_ab23;
+
+/// A pin that toggles into a resistor and an LED, which the solver does: the trace, the current and its
+/// integral.
+pub fn island_run() -> u64 {
+    let toggle = "sbi 0x04, 5\n loop: sbi 0x03, 5\n rjmp loop";
+    let mut circuit = unos(
+        &[("uno", toggle)],
+        &["uno:13 r:1", "r:2 led:A", "led:C uno:GND.1"],
+    );
+    circuit
+        .parts
+        .push(PartSpec::new("r", "resistor").with("ohms", 220.0));
+    circuit.parts.push(PartSpec::new("led", "led"));
+    let mut simulation = load(&circuit, &options());
+    let status = simulation.run_until(us(100), Work::new(u64::MAX));
+    assert_eq!(status, RunStatus::Reached);
+    let led = simulation.element("led", 0).unwrap();
+    let bits = led.amps.to_bits().rotate_left(1) ^ led.amp_seconds.to_bits().rotate_left(2);
+    simulation.trace_hash() ^ bits
+}
