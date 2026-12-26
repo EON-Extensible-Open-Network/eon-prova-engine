@@ -141,8 +141,8 @@ impl Usart {
                 cpu.update_interrupt_enable(self.rx_complete(), value);
                 cpu.update_interrupt_enable(self.data_register_empty(), value);
                 cpu.update_interrupt_enable(self.tx_complete(), value);
-                if value & old & RXEN != 0 {
-                    cpu.clear_interrupt(self.rx_complete(), true);
+                if old & RXEN != 0 && value & RXEN == 0 {
+                    self.flush(cpu);
                 }
                 if value & !old & TXEN != 0 {
                     cpu.set_interrupt_flag(self.data_register_empty());
@@ -188,6 +188,13 @@ impl Usart {
         self.set_errors(cpu, 0);
         cpu.clear_interrupt(self.rx_complete(), true);
         value
+    }
+
+    /// The receiver is switched off: what waits to be read is gone.
+    fn flush(&mut self, cpu: &mut Cpu) {
+        self.rx_byte = 0;
+        self.set_errors(cpu, 0);
+        cpu.clear_interrupt(self.rx_complete(), true);
     }
 
     fn set_errors(&mut self, cpu: &mut Cpu, errors: u8) {

@@ -37,3 +37,4 @@ file into `tools/check.sh` and `clippy.toml`, and cover every crate;
   undefined instruction (`BadOpcode`).
 - `eon-prova-analog`: static circuits of resistors, switches, diodes, LEDs, Zener diodes and sources, solved as a pure
   function with the same bits everywhere; checked against 60-digit arithmetic and ngspice. Not yet used by the kernel.
+- A write to UCSR0B with the receiver on no longer forgets a byte that waits to be read (D13).

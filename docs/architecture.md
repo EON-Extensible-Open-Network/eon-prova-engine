@@ -808,6 +808,7 @@ firmware is normal firmware: an endless loop spends its budget and returns.
 | ngspice | about 30 netlists with the same device equations, `reltol 1e-6`; node voltages within 1 mV + 0.1 %, currents within 1 %, compared away from edges by one step. Installed in one CI job, never shipped |
 | Coupling (§7) | two Unos joined only by a gate, an optocoupler, a relay, an infrared pair: same trace as with `one_group`. The gate case must **fail** when behaviours are left out of the union |
 | Displays (§4.4) | the same project with quiet pins and bursts off, quiet pins on, bursts on: same trace, same framebuffer |
+| D13 | a write to UCSRB with the receiver on forgot the byte that waits | **fixed**, as `oracle/patches/D13-*` does in avr8js; only reading UDR or switching the receiver off does (DS 19.10.2, 19.10.3) |
 | Frames (§9) | frames taken at random marks and speeds rebuild the same values; reading never changes the trace |
 | Properties (`proptest`) | clock inverse and no drift; Kirchhoff sums; shuffled files, random slices, probes added: same trace; parsers never panic |
 | Golden traces | the example projects, with the first difference printed by name and time |

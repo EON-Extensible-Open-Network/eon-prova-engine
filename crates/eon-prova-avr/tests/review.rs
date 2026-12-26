@@ -299,16 +299,17 @@ fn arrive(avr: &mut Avr, value: u16) {
 }
 
 /// DS 19.10.2, `RXCn`: set "when there are unread data in the receive buffer"; 19.10.3, `RXENn`: it is
-/// "Disabling the receiver" that flushes the buffer. Here every write to UCSR0B with RXEN on forgets the byte
-/// that waits: also the interrupt that sends the last byte of a text and then switches itself off.
+/// "Disabling the receiver" that flushes the buffer. A write to UCSR0B with RXEN on, as by the
+/// interrupt that sends the last byte of a text and then switches itself off, keeps what waits.
 #[test]
-#[ignore = "F18: known deviation, task L"]
 fn writing_ucsrb_does_not_lose_a_received_byte() {
     let mut avr = chip();
     avr.write_data(UCSRB, RXCIE | RXEN | TXEN | UDRIE);
     arrive(&mut avr, 0x41);
     avr.write_data(UCSRB, RXCIE | RXEN | TXEN); // the last byte to send is in UDR
     assert_eq!(data(&avr, UCSRA) & RXC, RXC);
+    avr.write_data(UCSRB, TXEN); // the receiver off: flushed
+    assert_eq!(data(&avr, UCSRA) & RXC, 0);
 }
 
 /// DS 19.6.3: the routine "must either write new data to `UDRn` in order to clear `UDREn` or disable the data
