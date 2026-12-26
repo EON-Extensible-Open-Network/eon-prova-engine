@@ -1,0 +1,607 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 EON contributors
+
+//! The `ATmega328P` as a chip of the kernel (docs/architecture.md, sections 1.1, 4.2 to 4.4): the emulator
+//! counts cycles and knows bytes, the kernel knows picoseconds and levels.
+//!
+//! The serial port acts on its pins here, bit by bit. Its bits have due times of their own, in cycles, and
+//! are not in the event queue of the emulator, which looks at its events when an instruction is over: a bit
+//! would come up to four cycles late, and one that is received would be looked at too late.
+
+use crate::uart::{Format, Frame, Heard, Parity, Receiver, Sender};
+use eon_prova_avr::{Arrived, Avr, Output, Signal};
+use eon_prova_kernel::{
+    Core, CoreOutput, Drive, Level, Of, PinIx, PinRole, PinSpec, Sense, Stop, Work,
+};
+use eon_prova_time::{Clock, Freq, SimTime, Span};
+
+/// Ports as [`Avr::atmega328p`] counts them.
+const B: u8 = 0;
+const C: u8 = 1;
+const D: u8 = 2;
+
+/// The pins of the ports, as they are counted in [`Core::pins`]: the port and the first and last bit.
+/// PC6 is RESET here; the fuse that makes it an ordinary pin is not modelled.
+const PORTS: [(u8, char, u8); 3] = [(B, 'B', 8), (C, 'C', 6), (D, 'D', 8)];
+const IO: usize = 22;
+const RXD: usize = 14;
+const TXD: usize = 15;
+const RESET: usize = IO;
+
+/// Typical for the chip at 5 V (docs/architecture.md, section 2.1).
+const OUTPUT: f64 = 1.0 / 25.0;
+const PULL_UP: f64 = 1.0 / 35_000.0;
+const RESET_PULL_UP: f64 = 1.0 / 45_000.0;
+
+/// The least supply the chip works with.
+const LEAST_VOLTS: f64 = 1.8;
+
+const FLASH_WORDS: usize = 0x4000;
+pub(crate) const FLASH_BYTES: usize = 2 * FLASH_WORDS;
+pub(crate) const EEPROM_BYTES: usize = 1024;
+
+/// The number of a pin of a port in [`Core::pins`].
+fn pin_of(port: u8, bit: u8) -> Option<usize> {
+    let mut first = 0;
+    for (number, _, bits) in PORTS {
+        if number == port {
+            return (bit < bits).then_some(first + usize::from(bit));
+        }
+        first += usize::from(bits);
+    }
+    None
+}
+
+fn port_of(pin: usize) -> Option<(u8, u8)> {
+    let mut first = 0;
+    for (number, _, bits) in PORTS {
+        if pin < first + usize::from(bits) {
+            return Some((number, (pin - first) as u8));
+        }
+        first += usize::from(bits);
+    }
+    None
+}
+
+fn pins() -> Vec<PinSpec> {
+    let sense = Some(Sense {
+        fall: 0.3,
+        rise: 0.6,
+        of: Of::Supply,
+    });
+    let pin = |name: String, role, sense| PinSpec { name, role, sense };
+    let ports = PORTS.iter().flat_map(|&(_, port, bits)| {
+        (0..bits).map(move |bit| pin(format!("P{port}{bit}"), PinRole::Io, sense))
+    });
+    let mut pins: Vec<PinSpec> = ports.collect();
+    pins.extend([
+        pin("RESET".into(), PinRole::Io, sense),
+        pin("VCC".into(), PinRole::Supply, None),
+        pin("GND".into(), PinRole::Ground, None),
+        // Of the converter, which has no voltages yet.
+        pin("AVCC".into(), PinRole::Observer, None),
+        pin("AREF".into(), PinRole::Observer, None),
+    ]);
+    pins
+}
+
+/// What a pin does to its net.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Does {
+    Nothing,
+    PullUp,
+    Low,
+    High,
+}
+
+impl Does {
+    fn drive(self) -> Drive {
+        match self {
+            Does::Nothing => Drive::OPEN,
+            Does::PullUp => Drive::high(PULL_UP),
+            Does::Low => Drive::low(OUTPUT),
+            Does::High => Drive::high(OUTPUT),
+        }
+    }
+}
+
+/// From cycles of the chip to those of its oscillator. CLKPR can change how many of these make one of those.
+#[derive(Clone, Copy, Debug)]
+struct Cycles {
+    cycle: u64,
+    tick: u64,
+    divider: u64,
+}
+
+impl Cycles {
+    fn from_tick(tick: u64) -> Cycles {
+        Cycles {
+            cycle: 0,
+            tick,
+            divider: 1,
+        }
+    }
+
+    /// A cycle before the last change counts as the one of the change.
+    fn tick_of(&self, cycle: u64) -> u64 {
+        let since = cycle.saturating_sub(self.cycle);
+        self.tick.saturating_add(since.saturating_mul(self.divider))
+    }
+
+    /// The first cycle that begins at this tick or later.
+    fn cycle_at(&self, tick: u64) -> u64 {
+        let since = tick.saturating_sub(self.tick).div_ceil(self.divider);
+        self.cycle.saturating_add(since)
+    }
+
+    fn change(&mut self, cycle: u64, divider: u16) {
+        *self = Cycles {
+            cycle,
+            tick: self.tick_of(cycle),
+            divider: u64::from(divider),
+        };
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum State {
+    /// Without a supply nothing happens.
+    Off,
+    /// The first instruction is still to come. It is the only one that does not wait for the levels of the
+    /// pins, which are known only after it.
+    First,
+    /// It has been executed. If RESET turns out to be high, the program goes on.
+    Unsure,
+    Running,
+    /// RESET has gone low. At this tick of the oscillator the chip lets go of its pins.
+    Falling(u64),
+    /// RESET is low.
+    Held,
+}
+
+/// Something that takes one bit after the other. All times are cycles of the chip.
+#[derive(Clone, Copy, Debug)]
+struct Shift<T> {
+    what: T,
+    due: u64,
+    bit: u64,
+}
+
+#[derive(Clone, Copy, Debug)]
+struct Byte {
+    value: u16,
+    format: Format,
+    bit: u64,
+}
+
+/// The wire side of the serial port.
+#[derive(Clone, Debug, Default)]
+struct Serial {
+    sender: Option<Shift<Sender>>,
+    sending: Level,
+    /// A byte in UDR while the one before is still in the shift register. The chip has room for one, and
+    /// ignores what a program writes on top of it.
+    waiting: Option<Byte>,
+    line: Level,
+    receiver: Option<Shift<Receiver>>,
+    /// When the frame in `receiver` is over.
+    end: u64,
+    /// A byte that has been heard and is handed over at the end of its last stop bit, as avr8js does. (The chip
+    /// says so in the middle of the first one.)
+    heard: Option<(u64, Frame)>,
+}
+
+impl Serial {
+    fn due(&self) -> u64 {
+        let sender = self.sender.map_or(u64::MAX, |s| s.due);
+        let receiver = self.receiver.map_or(u64::MAX, |r| r.due);
+        let heard = self.heard.map_or(u64::MAX, |h| h.0);
+        sender.min(receiver).min(heard)
+    }
+
+    fn send(&mut self, cycle: u64, byte: Byte) {
+        let mut what = Sender::new(byte.format, byte.value);
+        self.sending = what.next().unwrap_or(Level::High);
+        self.sender = Some(Shift {
+            what,
+            due: cycle + byte.bit,
+            bit: byte.bit,
+        });
+    }
+
+    /// Puts the next bit on the line if it is time for it.
+    fn shift_out(&mut self, cycle: u64) {
+        let Some(sender) = self.sender.as_mut().filter(|s| s.due <= cycle) else {
+            return;
+        };
+        let due = sender.due;
+        if let Some(level) = sender.what.next() {
+            self.sending = level;
+            sender.due += sender.bit;
+        } else {
+            self.sender = None;
+            if let Some(byte) = self.waiting.take() {
+                self.send(due, byte);
+            }
+        }
+    }
+
+    /// Looks at the line if it is time for it.
+    fn listen(&mut self, cycle: u64) {
+        let line = self.line;
+        let Some(receiver) = self.receiver.as_mut().filter(|r| r.due <= cycle) else {
+            return;
+        };
+        match receiver.what.hear(line) {
+            Heard::More => receiver.due += receiver.bit,
+            Heard::Nothing => self.receiver = None,
+            Heard::Frame(frame) => {
+                self.receiver = None;
+                self.heard = Some((self.end, frame));
+            }
+        }
+    }
+}
+
+/// The chip with its program.
+#[derive(Clone)]
+pub(crate) struct Atmega328p {
+    avr: Avr,
+    hz: u32,
+    pins: Vec<PinSpec>,
+    clock: Clock,
+    cycles: Cycles,
+    state: State,
+    /// What the pins read, RESET last.
+    levels: [Level; IO + 1],
+    /// PORT and DDR as the emulator has reported them last, with the timers in place of PORT where they
+    /// have taken a pin.
+    ports: [(u8, u8); 3],
+    does: [Does; IO],
+    serial: Serial,
+    /// The length of a bit, as it was announced last.
+    announced: Option<Span>,
+    outputs: Vec<Output>,
+}
+
+impl Atmega328p {
+    /// `flash` in words. `hz` is the frequency on the crystal, `freq` the one it really has.
+    pub fn new(flash: &[u16], eeprom: &[u8], hz: u32, freq: Freq) -> Atmega328p {
+        let mut avr = Avr::atmega328p(flash, hz);
+        if let Some(own) = &mut avr.eeprom {
+            for (byte, &value) in own.memory.iter_mut().zip(eeprom) {
+                *byte = value;
+            }
+        }
+        Atmega328p {
+            avr,
+            hz,
+            pins: pins(),
+            clock: Clock::new(SimTime::ZERO, freq),
+            cycles: Cycles::from_tick(0),
+            state: State::First,
+            levels: [Level::Low; IO + 1],
+            ports: [(0, 0); 3],
+            does: [Does::Nothing; IO],
+            serial: Serial::default(),
+            announced: None,
+            outputs: Vec::new(),
+        }
+    }
+
+    fn at(&self, cycle: u64) -> SimTime {
+        self.clock.at(self.cycles.tick_of(cycle))
+    }
+
+    fn set(&mut self, at: SimTime, pin: usize, does: Does, out: &mut Vec<CoreOutput>) {
+        if std::mem::replace(&mut self.does[pin], does) != does {
+            let (pin, drive) = (PinIx(pin as u16), does.drive());
+            out.push(CoreOutput::Drive { at, pin, drive });
+        }
+    }
+
+    /// What the registers make of a pin. An enabled receiver or transmitter takes its pin from the port;
+    /// the transmitter gives it back when its last byte is out.
+    fn wanted(&self, pin: usize) -> Does {
+        let Some((port, bit)) = port_of(pin) else {
+            return Does::Nothing;
+        };
+        let (value, ddr) = self.ports[usize::from(port)];
+        let [value, output] = [value, ddr].map(|register| register >> bit & 1 != 0);
+        let usart = &self.avr.usarts[0];
+        let output = match pin {
+            RXD => output && !usart.rx_enabled(&self.avr.cpu),
+            TXD if self.serial.sender.is_some() => {
+                return if self.serial.sending.is_high() {
+                    Does::High
+                } else {
+                    Does::Low
+                };
+            }
+            TXD if usart.tx_enabled(&self.avr.cpu) => return Does::High,
+            _ => output,
+        };
+        match (output, value) {
+            (true, true) => Does::High,
+            (true, false) => Does::Low,
+            (false, true) => Does::PullUp,
+            (false, false) => Does::Nothing,
+        }
+    }
+
+    fn look_at_pin(&mut self, at: SimTime, pin: usize, out: &mut Vec<CoreOutput>) {
+        self.set(at, pin, self.wanted(pin), out);
+    }
+
+    /// Hands on what the emulator has to say.
+    fn take_outputs(&mut self, out: &mut Vec<CoreOutput>) {
+        if self.avr.cpu.outputs().is_empty() {
+            return;
+        }
+        let mut outputs = std::mem::take(&mut self.outputs);
+        self.avr.cpu.take_outputs(&mut outputs);
+        for output in &outputs {
+            let (cycle, at) = (output.at, self.at(output.at));
+            match output.signal {
+                Signal::Port {
+                    port, value, ddr, ..
+                } => {
+                    let old = std::mem::replace(&mut self.ports[usize::from(port)], (value, ddr));
+                    let mut changed = old.0 ^ value | old.1 ^ ddr;
+                    while changed != 0 {
+                        let bit = changed.trailing_zeros() as u8;
+                        changed &= changed - 1;
+                        if let Some(pin) = pin_of(port, bit) {
+                            self.look_at_pin(at, pin, out);
+                        }
+                    }
+                }
+                Signal::SerialSent { value, .. } => self.send(cycle, value, out),
+                Signal::SerialConfig { .. } => {
+                    for pin in [RXD, TXD] {
+                        self.look_at_pin(at, pin, out);
+                    }
+                    self.announce(at, out);
+                }
+                Signal::ClockPrescaler(divider) => {
+                    self.cycles.change(cycle, divider);
+                    self.announce(at, out);
+                }
+                // The converter, the two-wire bus and SPI are not on the pins yet. The emulator goes on
+                // without an answer: 0 V, nobody there, zeros.
+                Signal::AdcStarted(_)
+                | Signal::Twi { .. }
+                | Signal::SpiStarted { .. }
+                | Signal::SerialReceived { .. }
+                | Signal::WatchdogReset
+                | Signal::Host(_) => {}
+            }
+        }
+        self.outputs = outputs;
+    }
+
+    fn format(&self) -> Format {
+        let (usart, cpu) = (&self.avr.usarts[0], &self.avr.cpu);
+        Format {
+            data_bits: usart.bits_per_char(cpu),
+            parity: match (usart.parity_enabled(cpu), usart.parity_odd(cpu)) {
+                (false, _) => Parity::None,
+                (true, false) => Parity::Even,
+                (true, true) => Parity::Odd,
+            },
+            stop_bits: usart.stop_bits(cpu),
+        }
+    }
+
+    /// The program has written to UDR.
+    fn send(&mut self, cycle: u64, value: u8, out: &mut Vec<CoreOutput>) {
+        /// UCSR0B, and in it the ninth bit to send.
+        const UCSRB: usize = 0xc1;
+        const TXB8: u8 = 0x01;
+        let (usart, cpu) = (&self.avr.usarts[0], &self.avr.cpu);
+        if !usart.tx_enabled(cpu) {
+            return;
+        }
+        let ninth = u16::from(cpu.data[UCSRB] & TXB8) << 8;
+        let byte = Byte {
+            value: ninth | u16::from(value),
+            format: self.format(),
+            bit: u64::from(usart.bit_cycles(cpu)),
+        };
+        self.serial.shift_out(cycle);
+        if self.serial.sender.is_none() {
+            self.serial.send(cycle, byte);
+        } else if self.serial.waiting.is_none() {
+            self.serial.waiting = Some(byte);
+        }
+        self.look_at_pin(self.at(cycle), TXD, out);
+    }
+
+    /// Tells a serial monitor that is set to "auto" how long a bit is.
+    fn announce(&mut self, at: SimTime, out: &mut Vec<CoreOutput>) {
+        let (usart, cpu) = (&self.avr.usarts[0], &self.avr.cpu);
+        if usart.tx_enabled(cpu) || usart.rx_enabled(cpu) {
+            let ticks = u64::from(usart.bit_cycles(cpu)) * self.cycles.divider;
+            let bit = Clock::new(SimTime::ZERO, self.clock.freq()).at(ticks);
+            let bit = bit.since(SimTime::ZERO);
+            if self.announced.replace(bit) != Some(bit) {
+                out.push(CoreOutput::Baud { at, uart: 0, bit });
+            }
+        }
+    }
+
+    /// The level of RXD has changed.
+    fn hear(&mut self, at: SimTime, level: Level) {
+        self.serial.line = level;
+        let (usart, cpu) = (&self.avr.usarts[0], &self.avr.cpu);
+        let idle = self.serial.receiver.is_none() && self.state == State::Running;
+        if level.is_high() || !idle || !usart.rx_enabled(cpu) {
+            return;
+        }
+        let start = self.cycles.cycle_at(self.clock.edge_at_or_after(at));
+        let bit = u64::from(usart.bit_cycles(cpu));
+        self.serial.end = start + usart.char_cycles(cpu);
+        self.serial.receiver = Some(Shift {
+            what: Receiver::new(self.format()),
+            due: start + bit / 2,
+            bit,
+        });
+    }
+
+    /// The serial port does what is due at `cycle`. That is at the start of the next instruction, or while
+    /// the last one was still under way.
+    fn act_on_wire(&mut self, cycle: u64, out: &mut Vec<CoreOutput>) {
+        self.serial.shift_out(cycle);
+        self.look_at_pin(self.at(cycle), TXD, out);
+        if !self.avr.usarts[0].rx_enabled(&self.avr.cpu) {
+            (self.serial.receiver, self.serial.heard) = (None, None);
+            return;
+        }
+        if let Some((_, frame)) = self.serial.heard.filter(|h| h.0 <= cycle) {
+            self.serial.heard = None;
+            let arrived = Arrived {
+                value: frame.value,
+                framing_error: frame.framing_error,
+                parity_error: frame.parity_error,
+            };
+            self.avr.arrive(0, arrived);
+            self.take_outputs(out);
+        }
+        self.serial.listen(cycle);
+    }
+
+    fn reset_pin(&mut self, at: SimTime, level: Level) {
+        self.levels[RESET] = level;
+        let next = self.clock.edge_at_or_after(at.after(Span::from_ps(1)));
+        self.state = match (self.state, level) {
+            (State::Unsure, Level::High) if at == SimTime::ZERO => State::Running,
+            (State::Unsure | State::Held, Level::High) => {
+                self.start_again(next);
+                State::Running
+            }
+            (State::Running, Level::Low) => State::Falling(next),
+            (state, _) => state,
+        };
+    }
+
+    /// Everything as after a reset but the memories.
+    fn start_again(&mut self, tick: u64) {
+        /// Of the registers r0 to r31, and of the RAM.
+        const REGISTERS: usize = 32;
+        const RAM: usize = 0x100;
+        let old = &self.avr;
+        let mut avr = Avr::atmega328p(old.cpu.flash(), self.hz);
+        let end = usize::from(old.cpu.ram_end());
+        avr.cpu.data[..REGISTERS].copy_from_slice(&old.cpu.data[..REGISTERS]);
+        avr.cpu.data[RAM..=end].copy_from_slice(&old.cpu.data[RAM..=end]);
+        if let (Some(new), Some(old)) = (&mut avr.eeprom, &old.eeprom) {
+            new.memory.clone_from(&old.memory);
+        }
+        for (pin, level) in self.levels.iter().enumerate() {
+            if let Some((port, bit)) = port_of(pin).filter(|_| level.is_high()) {
+                avr.set_pin(port, bit, true);
+            }
+        }
+        avr.cpu.take_outputs(&mut Vec::new());
+        self.avr = avr;
+        self.cycles = Cycles::from_tick(tick);
+        self.ports = [(0, 0); 3];
+        self.serial = Serial {
+            line: self.serial.line,
+            ..Serial::default()
+        };
+        self.announced = None;
+    }
+}
+
+impl Core for Atmega328p {
+    fn pins(&self) -> &[PinSpec] {
+        &self.pins
+    }
+
+    fn next_at(&self) -> SimTime {
+        match self.state {
+            State::Off | State::Unsure | State::Held => SimTime::NEVER,
+            State::First => SimTime::ZERO,
+            State::Falling(tick) => self.clock.at(tick),
+            State::Running => self.at(self.avr.cpu.cycles.min(self.serial.due())),
+        }
+    }
+
+    fn run(&mut self, limit: SimTime, work: &mut Work, out: &mut Vec<CoreOutput>) -> Stop {
+        // The first cycle that is later than the limit.
+        let after = self.clock.edge_at_or_after(limit.after(Span::from_ps(1)));
+        while self.next_at() <= limit {
+            if work.is_empty() {
+                return Stop::Budget;
+            }
+            let cycle = self.avr.cpu.cycles;
+            let due = self.serial.due();
+            if let State::Falling(tick) = self.state {
+                work.take(1);
+                let at = self.clock.at(tick);
+                for pin in 0..IO {
+                    self.set(at, pin, Does::Nothing, out);
+                }
+                self.start_again(tick);
+                self.state = if self.levels[RESET].is_high() {
+                    State::Running
+                } else {
+                    State::Held
+                };
+            } else if due <= cycle {
+                work.take(1);
+                self.act_on_wire(due, out);
+            } else {
+                let first = self.state == State::First;
+                if first {
+                    out.push(CoreOutput::Drive {
+                        at: SimTime::ZERO,
+                        pin: PinIx(RESET as u16),
+                        drive: Drive::high(RESET_PULL_UP),
+                    });
+                }
+                let end = if first {
+                    1
+                } else {
+                    self.cycles.cycle_at(after).min(due)
+                };
+                self.avr.run(end.min(cycle.saturating_add(work.left())));
+                work.take(self.avr.cpu.cycles - cycle);
+                self.take_outputs(out);
+                if first {
+                    self.state = State::Unsure;
+                }
+            }
+            if !out.is_empty() {
+                return Stop::Output;
+            }
+        }
+        Stop::Limit
+    }
+
+    fn input(&mut self, at: SimTime, pins: &[(PinIx, Level)]) {
+        for &(PinIx(pin), level) in pins {
+            let pin = usize::from(pin);
+            if let Some((port, bit)) = port_of(pin) {
+                self.levels[pin] = level;
+                self.avr.set_pin(port, bit, level.is_high());
+                if pin == RXD {
+                    self.hear(at, level);
+                }
+            } else if pin == RESET {
+                self.reset_pin(at, level);
+            }
+        }
+    }
+
+    fn supply(&mut self, _at: SimTime, volts: f64) {
+        if volts < LEAST_VOLTS {
+            self.state = State::Off;
+        }
+    }
+
+    fn boxed_clone(&self) -> Option<Box<dyn Core>> {
+        Some(Box::new(self.clone()))
+    }
+}

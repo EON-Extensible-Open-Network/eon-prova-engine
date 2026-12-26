@@ -116,6 +116,13 @@ version = "0.0.0-alpha"
 [[package]]
 name = "eon-prova-engine"
 version = "0.0.0-alpha"
+dependencies = [
+ "eon-prova-avr",
+ "eon-prova-avrasm",
+ "eon-prova-firmware",
+ "eon-prova-kernel",
+ "eon-prova-time",
+]
 
 [[package]]
 name = "eon-prova-firmware"

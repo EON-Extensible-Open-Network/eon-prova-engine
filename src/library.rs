@@ -1,0 +1,281 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 EON contributors
+
+//! From a part of the project to parts of the kernel (docs/architecture.md, sections 4.5 and 5.1).
+
+use crate::atmega328p::{Atmega328p, EEPROM_BYTES, FLASH_BYTES};
+use crate::{uno, AttrValue, LoadError, Notice, PartSpec, ProgramProblem};
+use eon_prova_firmware::{Image, Target};
+use eon_prova_kernel::{BaudLink, Core, Netlist, PinRef};
+use eon_prova_time::Freq;
+use std::collections::BTreeMap;
+
+/// Adds the parts of one type to the circuit.
+pub type Build = fn(&mut Builder<'_>) -> Result<(), LoadError>;
+
+/// The part types that a circuit can use.
+#[derive(Clone, Default)]
+pub struct PartLibrary {
+    types: BTreeMap<String, Build>,
+}
+
+impl PartLibrary {
+    /// Boards and chips that come with the engine: `arduino-uno-r3` and `atmega328p`.
+    pub fn standard() -> PartLibrary {
+        let mut library = PartLibrary::default();
+        library.add("arduino-uno-r3", uno::build);
+        library.add("atmega328p", |chip| chip.add_atmega328p(""));
+        library
+    }
+
+    /// A type of the same name is replaced.
+    pub fn add(&mut self, kind: &str, build: Build) {
+        self.types.insert(kind.into(), build);
+    }
+
+    pub(crate) fn get(&self, kind: &str) -> Option<Build> {
+        self.types.get(kind).copied()
+    }
+}
+
+/// Names of the project, and what they stand for in the kernel.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct Names {
+    /// Pins of a board that are pins of a chip on it.
+    pub pins: BTreeMap<PinRef, PinRef>,
+    /// Part and control.
+    pub controls: BTreeMap<(String, String), (String, u8)>,
+    /// The serial port that a monitor shows.
+    pub monitors: BTreeMap<String, (String, u8)>,
+}
+
+/// Everything that has been built so far.
+#[derive(Default)]
+pub(crate) struct Assembly {
+    pub netlist: Netlist,
+    pub names: Names,
+    pub notices: Vec<Notice>,
+    pub cores: usize,
+}
+
+/// Builds one part of the project out of parts of the kernel. A part of these with the name `""` has the id
+/// of the part itself, and `mcu` of `uno` is `uno/mcu`.
+pub struct Builder<'a> {
+    spec: &'a PartSpec,
+    program: Option<&'a Image>,
+    into: &'a mut Assembly,
+    /// Which attributes the type has asked for.
+    asked: Vec<&'static str>,
+}
+
+impl<'a> Builder<'a> {
+    pub(crate) fn new(
+        spec: &'a PartSpec,
+        program: Option<&'a Image>,
+        into: &'a mut Assembly,
+    ) -> Builder<'a> {
+        Builder {
+            spec,
+            program,
+            into,
+            asked: Vec::new(),
+        }
+    }
+
+    pub(crate) fn finish(self) -> Result<(), LoadError> {
+        if self.program.is_some() {
+            return Err(self.wrong_program(ProgramProblem::NoChip));
+        }
+        for (name, _) in &self.spec.attrs {
+            if !self.asked.contains(&name.as_str()) {
+                self.into.notices.push(Notice::UnknownAttribute {
+                    part: self.spec.id.clone(),
+                    name: name.clone(),
+                });
+            }
+        }
+        Ok(())
+    }
+
+    pub fn id(&self) -> &str {
+        &self.spec.id
+    }
+
+    /// The id of an inner part.
+    pub fn inner(&self, name: &str) -> String {
+        if name.is_empty() {
+            self.spec.id.clone()
+        } else {
+            format!("{}/{name}", self.spec.id)
+        }
+    }
+
+    // Attributes
+
+    fn attr(&mut self, name: &'static str) -> Result<Option<&'a AttrValue>, LoadError> {
+        self.asked.push(name);
+        let mut found = self.spec.attrs.iter().filter(|(n, _)| n == name);
+        let value = found.next().map(|(_, value)| value);
+        if found.next().is_some() {
+            return Err(self.wrong(name));
+        }
+        Ok(value)
+    }
+
+    fn wrong(&self, name: &str) -> LoadError {
+        LoadError::Attribute {
+            part: self.spec.id.clone(),
+            name: name.into(),
+        }
+    }
+
+    /// A number between two others, both included.
+    pub fn number(
+        &mut self,
+        name: &'static str,
+        default: f64,
+        least: f64,
+        most: f64,
+    ) -> Result<f64, LoadError> {
+        match self.attr(name)? {
+            None => Ok(default),
+            Some(&AttrValue::Number(n)) if (least..=most).contains(&n) => Ok(n),
+            Some(_) => Err(self.wrong(name)),
+        }
+    }
+
+    /// The same, or `None` for this word, which is the default.
+    pub fn number_or(
+        &mut self,
+        name: &'static str,
+        word: &str,
+        least: f64,
+        most: f64,
+    ) -> Result<Option<f64>, LoadError> {
+        match self.attr(name)? {
+            None => Ok(None),
+            Some(AttrValue::Text(text)) if text == word => Ok(None),
+            Some(&AttrValue::Number(n)) if (least..=most).contains(&n) => Ok(Some(n)),
+            Some(_) => Err(self.wrong(name)),
+        }
+    }
+
+    /// One of these words. The first is the default.
+    pub fn choice(
+        &mut self,
+        name: &'static str,
+        words: &[&'static str],
+    ) -> Result<&'static str, LoadError> {
+        let found = match self.attr(name)? {
+            None => words.first(),
+            Some(AttrValue::Text(text)) => words.iter().find(|w| *w == text),
+            Some(AttrValue::Number(_)) => None,
+        };
+        found.copied().ok_or_else(|| self.wrong(name))
+    }
+
+    /// Any text.
+    pub fn text(
+        &mut self,
+        name: &'static str,
+        default: &'static str,
+    ) -> Result<&'a str, LoadError> {
+        match self.attr(name)? {
+            None => Ok(default),
+            Some(AttrValue::Text(text)) => Ok(text),
+            Some(AttrValue::Number(_)) => Err(self.wrong(name)),
+        }
+    }
+
+    // Parts and wires
+
+    pub fn add(&mut self, part: eon_prova_kernel::PartSpec) {
+        self.into.netlist.parts.push(part);
+    }
+
+    pub fn add_core(&mut self, name: &str, core: Box<dyn Core>) {
+        let part = eon_prova_kernel::PartSpec::core(&self.inner(name), core);
+        self.into.cores += 1;
+        self.add(part);
+    }
+
+    /// The chip with the program of this part. It reads the attributes `clock_hz` and `clock_ppm`.
+    pub(crate) fn add_atmega328p(&mut self, name: &str) -> Result<(), LoadError> {
+        let hz = self.number("clock_hz", 16e6, 32e3, 32e6)?;
+        let ppm = self.number("clock_ppm", 0.0, -200e3, 200e3)?;
+        for (attribute, value) in [("clock_hz", hz), ("clock_ppm", ppm)] {
+            if value.fract() != 0.0 {
+                return Err(self.wrong(attribute));
+            }
+        }
+        let freq = Freq::hz(hz as u64).and_then(|f| f.off_by_ppm(ppm as i32));
+        let freq = freq.ok_or_else(|| self.wrong("clock_ppm"))?;
+        let (mut flash, mut eeprom) = (Vec::new(), &[][..]);
+        if let Some(image) = self.program.take() {
+            if image.target != Target::Avr {
+                return Err(self.wrong_program(ProgramProblem::Target));
+            }
+            let ends = image.segments.iter();
+            let mut ends = ends.map(|s| (s.address as usize).saturating_add(s.bytes.len()));
+            eeprom = image.eeprom.as_deref().unwrap_or_default();
+            if ends.any(|end| end > FLASH_BYTES) || eeprom.len() > EEPROM_BYTES {
+                return Err(self.wrong_program(ProgramProblem::Size));
+            }
+            let mut bytes = image.flash();
+            bytes.resize(bytes.len().next_multiple_of(2), 0xff);
+            let words = bytes.as_chunks().0.iter();
+            flash = words.map(|&word| u16::from_le_bytes(word)).collect();
+        }
+        let chip = Atmega328p::new(&flash, eeprom, hz as u32, freq);
+        self.add_core(name, Box::new(chip));
+        Ok(())
+    }
+
+    fn wrong_program(&self, problem: ProgramProblem) -> LoadError {
+        LoadError::Program {
+            part: self.spec.id.clone(),
+            problem,
+        }
+    }
+
+    fn pin(&self, (part, pin): (&str, &str)) -> PinRef {
+        PinRef::new(&self.inner(part), pin)
+    }
+
+    /// Joins two pins, each given by the name of its part and its own.
+    pub fn wire(&mut self, a: (&str, &str), b: (&str, &str)) {
+        let wire = (self.pin(a), self.pin(b));
+        self.into.netlist.wires.push(wire);
+    }
+
+    /// Joins a pin of the part itself to one of an inner part, and a probe of the first is one of the second.
+    pub fn show(&mut self, outside: &str, part: &str, inside: &str) {
+        self.wire(("", outside), (part, inside));
+        let (outside, inside) = (self.pin(("", outside)), self.pin((part, inside)));
+        self.into.names.pins.insert(outside, inside);
+    }
+
+    /// Tells a control how long a bit of a serial port is ([`BaudLink`]).
+    pub fn link_baud(&mut self, (core, uart): (&str, u8), (part, control): (&str, u8)) {
+        let (core, part) = (self.inner(core), self.inner(part));
+        self.into.netlist.bauds.push(BaudLink {
+            core,
+            uart,
+            part,
+            control,
+        });
+    }
+
+    /// Gives a control of an inner part a name.
+    pub fn control(&mut self, name: &str, part: &str, control: u8) {
+        let named = (self.spec.id.clone(), name.into());
+        let inner = (self.inner(part), control);
+        self.into.names.controls.insert(named, inner);
+    }
+
+    /// The bytes that an inner part gives out here are those of the serial monitor.
+    pub fn monitor(&mut self, part: &str, uart: u8) {
+        let inner = (self.inner(part), uart);
+        self.into.names.monitors.insert(self.spec.id.clone(), inner);
+    }
+}

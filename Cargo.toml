@@ -48,6 +48,13 @@ repository.workspace = true
 publish.workspace = true
 
 [dependencies]
+eon-prova-avr = { path = "crates/eon-prova-avr" }
+eon-prova-firmware = { path = "crates/eon-prova-firmware" }
+eon-prova-kernel = { path = "crates/eon-prova-kernel" }
+eon-prova-time = { path = "crates/eon-prova-time" }
+
+[dev-dependencies]
+eon-prova-avrasm = { path = "crates/eon-prova-avrasm" }
 
 [lints]
 workspace = true
