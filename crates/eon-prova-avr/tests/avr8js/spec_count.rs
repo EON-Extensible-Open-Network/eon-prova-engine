@@ -5,7 +5,7 @@
 //! the original, less those that its head names and gives a reason for.
 
 /// Spec file, its port, tests in the original, tests without a counterpart.
-const SPECS: [(&str, &str, usize, usize); 13] = [
+const SPECS: [(&str, &str, usize, usize); 14] = [
     ("cpu/cpu", include_str!("cpu.rs"), 6, 0),
     ("cpu/instruction", include_str!("instruction.rs"), 97, 0),
     ("cpu/interrupt", include_str!("interrupt.rs"), 2, 0),
@@ -19,6 +19,12 @@ const SPECS: [(&str, &str, usize, usize); 13] = [
     ("peripherals/eeprom", include_str!("eeprom.rs"), 10, 0),
     ("peripherals/watchdog", include_str!("watchdog.rs"), 6, 0),
     ("peripherals/clock", include_str!("clock.rs"), 8, 0),
+    (
+        "peripherals/timer-attiny",
+        include_str!("timer_attiny.rs"),
+        10,
+        0,
+    ),
 ];
 
 #[test]

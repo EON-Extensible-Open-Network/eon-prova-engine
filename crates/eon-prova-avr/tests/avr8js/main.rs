@@ -17,6 +17,7 @@ mod spec_count;
 mod spi;
 mod support;
 mod timer;
+mod timer_attiny;
 mod twi;
 mod usart;
 mod watchdog;
