@@ -55,8 +55,8 @@ done
 # REUSE-IgnoreStart
 while IFS= read -r file; do
   head -n 5 "$file" | grep -q 'SPDX-License-Identifier: ' || fail "no SPDX header: $file"
-done < <(find src crates tools oracle -type d \( -name node_modules -o -name target -o -path oracle/build \) -prune -o \
-  -type f \( -name '*.rs' -o -name '*.sh' -o -name '*.mjs' -o -name '*.ts' -o -name '*.toml' \) -print 2>/dev/null)
+done < <(find src crates tools oracle bench -type d \( -name node_modules -o -name target -o -path oracle/build \) -prune -o \
+  -type f \( -name '*.rs' -o -name '*.sh' -o -name '*.mjs' -o -name '*.ts' -o -name '*.toml' -o -name '*.asm' \) -print 2>/dev/null)
 # REUSE-IgnoreEnd
 
 # Which crate may use which (docs/architecture.md, section 12). A new crate gets its line here first.

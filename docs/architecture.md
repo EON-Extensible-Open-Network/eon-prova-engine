@@ -785,14 +785,13 @@ firmware is normal firmware: an endless loop spends its budget and returns.
 | Across machines | the same hashes everywhere. Before the first push only Windows x86-64 and WebAssembly under Node can be checked; Linux, macOS and ARM64 stay **unconfirmed** until CI has run (compiling for them can be checked here) |
 | Fuzzing | firmware, circuit and recording parsers, nightly |
 
-**Speed.** On the development machine (i9-14900HX, one performance core), with the *partial* trial port: Arduino-shaped program 300–337 Mcycles/s (19–21×
-an Uno), three fast PWM timers 124–136 (8×). A tight loop ran at 307–357, against 85–98 for avr8js in Node **[M7]**. More peripherals can only make it
-slower. The same binary started in the background, unpinned, dropped to 57 Mcycles/s, 3.6× (probably efficiency cores; cause unconfirmed). So the
-application must ask for full speed for its simulation thread.
+**Speed.** On the development machine (i9-14900HX), the crate with all peripherals, medians of 7 runs on a quiet machine: Arduino-shaped program 23.6×
+an Uno and three fast PWM timers 22.7× on a performance core; 4.7× and 3.9× when Windows throttles the process to efficiency cores. The priority class
+changes nothing. So the application must ask Windows not to throttle its simulation. `bench/` is the measurement.
 
 - **Target:** reference circuit R1 (Uno; LCD; servo; three dimmed LEDs; pot on the ADC; serial at 115 200; two scope channels) at **4× real time or
   better** here. Assuming a mid laptop has 40 % of this core (an assumption), that is 1.6× there.
-- **Budgets here:** Arduino-shaped ≥ 15×, PWM ≥ 6×, bare edge ≤ 40 ns, edge with a part ≤ 100 ns, two coupled boards ≥ 3×.
+- **Budgets here:** Arduino-shaped ≥ 15× and PWM ≥ 12× at full speed, both ≥ 3× throttled, bare edge ≤ 40 ns, edge with a part ≤ 100 ns, two coupled boards ≥ 3×.
 - **CI that does not flake:** count instructions, not time. `gungraun` (Apache-2.0 OR MIT, runs Valgrind) on Linux x86-64 runs each budget program for 50
   simulated ms; more than 5 % over the committed count fails, and the commit that changes the count says why. Besides that one generous wall-clock check:
   R1 at least 1×, best of three.

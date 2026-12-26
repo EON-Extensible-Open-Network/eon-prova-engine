@@ -1,0 +1,24 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# SPDX-FileCopyrightText: 2026 EON contributors
+#
+# The speed measurement. A program of its own, outside the workspace: it reads a clock, asks the operating
+# system for things and uses `unsafe` for that, all of which the engine never does.
+
+[package]
+name = "eon-prova-bench"
+version = "0.0.0"
+edition = "2021"
+rust-version = "1.98"
+license = "AGPL-3.0-or-later"
+publish = false
+
+[workspace]
+
+[dependencies]
+eon-prova-avr = { path = "../crates/eon-prova-avr" }
+eon-prova-avrasm = { path = "../crates/eon-prova-avrasm" }
+
+# The budget is for a build like this one.
+[profile.release]
+lto = true
+codegen-units = 1

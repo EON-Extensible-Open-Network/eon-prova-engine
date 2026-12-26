@@ -84,6 +84,9 @@ sed -i '/^\[lints\]/,/^workspace = true/d' "$crate/Cargo.toml"
 fails "a crate that does not inherit the lints" checks "does not inherit the workspace lints"
 printf '//! Planted.\n' >"$crate/src/lib.rs"
 fails "a file without an SPDX header" checks "no SPDX header: crates/eon-prova-planted/src/lib.rs"
+mkdir -p bench/src && printf '//! Planted.\n' >bench/src/planted.rs
+fails "a file without an SPDX header in bench/" checks "no SPDX header: bench/src/planted.rs"
+rm bench/src/planted.rs
 echo 'eon-prova-engine = { path = "../.." }' >>"$crate/Cargo.toml"
 fails "a dependency against the arrows" checks "eon-prova-planted must not use eon-prova-engine"
 sed -i 's/^name = .*/name = "eon-prova-unknown"/' "$crate/Cargo.toml"

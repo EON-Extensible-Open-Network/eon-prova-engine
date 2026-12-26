@@ -31,3 +31,6 @@ desktop.ini
 # Oracle: sketches are built locally (they contain the LGPL Arduino core)
 /oracle/build/
 /oracle/node_modules/
+
+# The speed measurement, a project of its own
+/bench/target/

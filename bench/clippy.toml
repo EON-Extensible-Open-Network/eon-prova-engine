@@ -1,0 +1,5 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# SPDX-FileCopyrightText: 2026 EON contributors
+#
+# Empty on purpose: clippy takes the nearest file, and the bans of the engine (no clock) are not for a
+# program that measures time.
