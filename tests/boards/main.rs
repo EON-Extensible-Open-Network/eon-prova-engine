@@ -10,6 +10,7 @@
     reason = "these are tests, also outside the test functions"
 )]
 
+mod button;
 mod diagnostics;
 mod golden;
 mod load;

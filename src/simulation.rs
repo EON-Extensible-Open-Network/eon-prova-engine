@@ -123,7 +123,7 @@ impl Simulation {
             assembly.netlist.wires.clone()
         };
         let kernel = Kernel::new(assembly.netlist, options)?;
-        let headers = headers(&kernel, &assembly.names.boards, wires);
+        let headers = headers(&kernel, &assembly.names, wires);
         let simulation = Simulation {
             kernel,
             names: assembly.names,
@@ -318,14 +318,16 @@ fn board_of(id: &str) -> &str {
     id.split('/').next().unwrap_or(id)
 }
 
-/// Every pin that a wire names, on the nets that have a board's header. Pins that no wire names carry
-/// nothing: what is inside the parts built in so far joins no pins with an element.
+/// Every pin that a wire names, and every end of an element behind metal inside a part, on the nets that have
+/// a board's header. Other pins carry nothing.
 fn headers(
     kernel: &Kernel,
-    boards: &BTreeSet<String>,
+    names: &Names,
     wires: Vec<(PinRef, PinRef)>,
 ) -> BTreeMap<NetIx, Vec<PinRef>> {
-    let pins: BTreeSet<PinRef> = wires.into_iter().flat_map(|(a, b)| [a, b]).collect();
+    let boards = &names.boards;
+    let mut pins: BTreeSet<PinRef> = wires.into_iter().flat_map(|(a, b)| [a, b]).collect();
+    pins.extend(names.ends.iter().cloned());
     let net = |pin: &PinRef| {
         let part = kernel.part(&pin.part)?;
         kernel.net(part, kernel.pin(part, &pin.pin)?)

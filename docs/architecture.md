@@ -634,7 +634,8 @@ impl Ctx<'_> {
 
 *As built:* there is no `PartDef`. A type is a function that adds kernel parts through a `Builder`, and `model_card`
 gives its card. `resistor`, `led`, the three breadboards (columns of five and four unbroken rails; 30, 63 and 17
-columns, estimated) and `unsupported` are there. An Uno's pins also answer to
+columns, estimated), `pushbutton-6mm` and `pushbutton` (legs `1.l`, `1.r`, `2.l`, `2.r`; 0.1 ohm when closed, one
+nanosecond after the control `pressed` changes; no bounce, whatever the attribute `bounce` says) and `unsupported` are there. An Uno's pins also answer to
 `D0` to `D13`, `GND`, `SDA` and `SCL`; the circuit has only the main names.
 
 `Causes` is a few bit sets behind methods, so that a new kind of cause is not a change for existing parts. A part with a behaviour has at most 64 pins, 32
@@ -643,7 +644,7 @@ timers and 32 controls; parts that are only metal and elements have no such limi
 | Part | Elements | Behaviour |
 |---|---|---|
 | LED | diode | none; its light is an `Integral` view of its current (§9) |
-| button | switch; `joins` for its paired legs | bounce: seeded edges after a press |
+| button | switch; `joins` for its paired legs | moves the switch when `pressed` changes; later bounce: seeded edges after a press |
 | servo | supply load | pulse width on the signal pin → target; the horn moves at its rated speed |
 | HD44780 LCD | supply load, contrast pin | latches on E falling; busy for its command times; view = characters |
 | SPI display | supply load | absorbs clock and data (§4.4); view = framebuffer |

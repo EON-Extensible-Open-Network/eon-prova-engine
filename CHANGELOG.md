@@ -30,6 +30,8 @@ file into `tools/check.sh` and `clippy.toml`, and cover every crate;
   `unsupported`, each model with a card that says where its numbers come from. Voltages,
   currents and ampere-seconds are read by the names of the project; an Uno pin over 40 mA
   and an LED over 20 mA are reported.
+- The parts `pushbutton-6mm` and `pushbutton`: a switch of 0.1 ohm that the control `pressed`
+  closes. No contact bounce yet.
 - `eon-prova-engine` itself: a circuit of boards with their programs becomes a simulation.
   The first board is the Arduino Uno R3 with its serial monitor, reset button and the LED
   beside pin 13. Serial bytes go over the pins bit by bit, in both directions.

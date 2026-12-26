@@ -2,9 +2,11 @@
 // SPDX-FileCopyrightText: 2026 EON contributors
 
 //! The parts that are not boards, one module each with its model card (docs/architecture.md, sections 5.1
-//! and 5.3). Each is metal and elements of the kernel; none has a behaviour.
+//! and 5.3). Each is metal and elements of the kernel; only the button has a behaviour, which moves its
+//! switch.
 
 pub(crate) mod breadboard;
+pub(crate) mod button;
 pub(crate) mod led;
 pub(crate) mod resistor;
 
@@ -37,6 +39,7 @@ pub fn model_card(kind: &str) -> Option<&'static ModelCard> {
     match kind {
         "resistor" => Some(&resistor::CARD),
         "led" => Some(&led::CARD),
+        "pushbutton" | "pushbutton-6mm" => Some(&button::CARD),
         "breadboard-half" => Some(&breadboard::HALF_CARD),
         "breadboard-full" => Some(&breadboard::FULL_CARD),
         "breadboard-mini" => Some(&breadboard::MINI_CARD),
@@ -53,6 +56,8 @@ mod tests {
         for kind in [
             "resistor",
             "led",
+            "pushbutton",
+            "pushbutton-6mm",
             "breadboard-half",
             "breadboard-full",
             "breadboard-mini",

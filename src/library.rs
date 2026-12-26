@@ -4,7 +4,7 @@
 //! From a part of the project to parts of the kernel (docs/architecture.md, sections 4.5 and 5.1).
 
 use crate::atmega328p::{Atmega328p, EEPROM_BYTES, FLASH_BYTES};
-use crate::parts::{breadboard, led, resistor};
+use crate::parts::{breadboard, button, led, resistor};
 use crate::{uno, AttrValue, LoadError, Notice, PartSpec, ProgramProblem};
 use eon_prova_firmware::{Image, Target};
 use eon_prova_kernel::{BaudLink, Conductor, Core, ElementSpec, Netlist, PinRef, PinRole, PinSpec};
@@ -21,14 +21,16 @@ pub struct PartLibrary {
 }
 
 impl PartLibrary {
-    /// What comes with the engine: `arduino-uno-r3`, `atmega328p`, `resistor`, `led`, `breadboard-half`,
-    /// `breadboard-full` and `breadboard-mini`.
+    /// What comes with the engine: `arduino-uno-r3`, `atmega328p`, `resistor`, `led`, `pushbutton-6mm`,
+    /// `pushbutton`, `breadboard-half`, `breadboard-full` and `breadboard-mini`.
     pub fn standard() -> PartLibrary {
         let mut library = PartLibrary::default();
         library.add("arduino-uno-r3", uno::build);
         library.add("atmega328p", |chip| chip.add_atmega328p(""));
         library.add("resistor", resistor::build);
         library.add("led", led::build);
+        library.add("pushbutton-6mm", button::build);
+        library.add("pushbutton", button::build);
         library.add("breadboard-half", breadboard::half);
         library.add("breadboard-full", breadboard::full);
         library.add("breadboard-mini", breadboard::mini);
@@ -54,6 +56,8 @@ pub(crate) struct Names {
     pub controls: BTreeMap<(String, String), (String, u8)>,
     /// Other names of pins, and the pin that each stands for.
     pub aliases: BTreeMap<PinRef, PinRef>,
+    /// Pins at which an element of a part ends while others are joined to them by metal inside it.
+    pub ends: BTreeSet<PinRef>,
     /// Parts whose pins are headers of a board.
     pub boards: BTreeSet<String>,
     /// Header pins of a board that are rails.
@@ -270,6 +274,15 @@ impl<'a> Builder<'a> {
         };
         let part = eon_prova_kernel::PartSpec::metal(self.id(), pins.into(), Vec::new());
         self.add(part.elements(vec![element]));
+    }
+
+    /// Says at which pins an element ends, for a part that also joins pins by metal: the current of a
+    /// board's header is found by these pins, wired or not.
+    pub(crate) fn ends(&mut self, pins: [&str; 2]) {
+        for pin in pins {
+            let pin = PinRef::new(&self.spec.id, pin);
+            self.into.names.ends.insert(pin);
+        }
     }
 
     /// The chip with the program of this part. It reads the attributes `clock_hz` and `clock_ppm`.
