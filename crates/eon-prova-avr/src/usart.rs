@@ -37,6 +37,8 @@ pub const USART_0: UsartConfig = UsartConfig {
 const RXC: u8 = 0x80; // UCSRA: receive complete
 const TXC: u8 = 0x40; // UCSRA: transmit complete
 const UDRE: u8 = 0x20; // UCSRA: data register empty
+const FE: u8 = 0x10; // UCSRA: the stop bit of the byte in UDR was no stop bit
+const UPE: u8 = 0x04; // UCSRA: the parity of the byte in UDR is wrong
 const U2X: u8 = 0x02; // UCSRA: double speed
 const MPCM: u8 = 0x01; // UCSRA: multi-processor mode
 const RXCIE: u8 = 0x80; // UCSRB: interrupt enable bits
@@ -44,6 +46,7 @@ const TXCIE: u8 = 0x40;
 const UDRIE: u8 = 0x20;
 const RXEN: u8 = 0x10; // UCSRB: receiver enable
 const TXEN: u8 = 0x08; // UCSRB: transmitter enable
+const RXB8: u8 = 0x02; // UCSRB: the ninth bit that came in
 const UCSZ2: u8 = 0x04; // UCSRB: character size
 const UPM1: u8 = 0x20; // UCSRC: parity on
 const UPM0: u8 = 0x10; // UCSRC: parity odd
@@ -59,12 +62,25 @@ pub(crate) enum UsartRegister {
     Data,
 }
 
+/// What a receiver that looks at the pin bit by bit has seen ([`crate::Avr::arrive`]).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Arrived {
+    /// Up to nine bits.
+    pub value: u16,
+    /// Where the stop bit should be, the line was low.
+    pub framing_error: bool,
+    pub parity_error: bool,
+}
+
 #[derive(Clone, Debug)]
 pub struct Usart {
     config: UsartConfig,
     index: u8,
     rx_busy: bool,
     rx_byte: u8,
+    /// FE and UPE as the last [`Arrived`] has set them. avr8js never sets them, and what a program puts there
+    /// past the hooks stays as it is.
+    rx_errors: u8,
 }
 
 impl Usart {
@@ -77,6 +93,7 @@ impl Usart {
             index,
             rx_busy: false,
             rx_byte: 0,
+            rx_errors: 0,
         }
     }
 
@@ -168,8 +185,31 @@ impl Usart {
         let mask = 0xff >> 8_u8.saturating_sub(self.bits_per_char(cpu));
         let value = self.rx_byte & mask;
         self.rx_byte = 0;
+        self.set_errors(cpu, 0);
         cpu.clear_interrupt(self.rx_complete(), true);
         value
+    }
+
+    fn set_errors(&mut self, cpu: &mut Cpu, errors: u8) {
+        if self.rx_errors | errors != 0 {
+            let status = &mut cpu.data[usize::from(self.config.ucsra)];
+            *status = *status & !self.rx_errors | errors;
+            self.rx_errors = errors;
+        }
+    }
+
+    pub(crate) fn arrived(&mut self, cpu: &mut Cpu, arrived: Arrived) {
+        if !self.rx_enabled(cpu) {
+            return;
+        }
+        let error = |wrong, flag| if wrong { flag } else { 0 };
+        let errors = error(arrived.framing_error, FE) | error(arrived.parity_error, UPE);
+        self.set_errors(cpu, errors);
+        if self.bits_per_char(cpu) == 9 {
+            let control = &mut cpu.data[usize::from(self.config.ucsrb)];
+            *control = *control & !RXB8 | error(arrived.value & 0x100 != 0, RXB8);
+        }
+        self.received(cpu, arrived.value as u8);
     }
 
     /// A byte begins to arrive. False when the receiver is off or still busy with the last one.

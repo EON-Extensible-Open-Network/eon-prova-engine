@@ -3,7 +3,7 @@
 
 //! What a host does with the peripherals of a whole chip: hear what they say and answer in time.
 
-use eon_prova_avr::{Avr, Output, Signal, TwiAction};
+use eon_prova_avr::{Arrived, Avr, Output, Signal, TwiAction};
 
 const TWDR: u16 = 0xbb;
 const TWCR: u16 = 0xbc;
@@ -134,4 +134,58 @@ fn wdr_starts_the_watchdog_again() {
     assert_eq!(reset.signal, Signal::WatchdogReset);
     // It looks at the old time, sees the new one and comes back then.
     assert!((456_000..456_003).contains(&reset.at), "{}", reset.at);
+}
+
+#[test]
+fn a_byte_that_the_host_has_listened_to_arrives_as_one_that_the_chip_waits_for() {
+    // sei; then rjmp to itself. The interrupt of the receiver is on.
+    let chip = || {
+        let mut avr = Avr::atmega328p(&[0x9478, 0xcfff], HZ);
+        avr.write_data(0xc1, 0x90);
+        avr.run(100);
+        avr.cpu.take_outputs(&mut Vec::new());
+        avr
+    };
+    let (mut waits, mut told) = (chip(), chip());
+    assert_eq!(waits.cpu.cycles, told.cpu.cycles);
+    let due = waits.cpu.cycles + 160;
+    assert!(waits.receive(0, 0xa5));
+    // The instruction that is under way when the byte is complete is finished first.
+    waits.run(due);
+    told.run(due);
+    let arrived = Arrived {
+        value: 0xa5,
+        ..Arrived::default()
+    };
+    told.arrive(0, arrived);
+    let heard = Signal::SerialReceived {
+        usart: 0,
+        value: 0xa5,
+    };
+    for avr in [&mut waits, &mut told] {
+        assert_eq!(next(avr, 0).map(|o| o.signal), Some(heard));
+        assert_eq!(avr.cpu.pc, 0x24);
+        assert_eq!(avr.cpu.data[0xc0], 0xa0); // RXC, UDRE
+    }
+    assert_eq!(waits.cpu.cycles, told.cpu.cycles);
+    assert_eq!(waits.cpu.data, told.cpu.data);
+}
+
+#[test]
+fn a_wrong_byte_is_marked_until_it_is_read() {
+    let mut avr = Avr::atmega328p(&[0; 0x100], HZ);
+    avr.write_data(0xc1, 0x14); // receiver on, nine bits
+    let arrived = Arrived {
+        value: 0x1a5,
+        framing_error: true,
+        parity_error: true,
+    };
+    avr.arrive(0, arrived);
+    assert_eq!(avr.cpu.data[0xc0], 0xb4); // RXC, UDRE, FE, UPE
+    assert_eq!(avr.cpu.data[0xc1], 0x16); // the ninth bit
+    assert_eq!(avr.read_data(0xc6), 0xa5);
+    assert_eq!(avr.cpu.data[0xc0], 0x20);
+    avr.write_data(0xc1, 0x04);
+    avr.arrive(0, arrived);
+    assert_eq!(avr.cpu.data[0xc0], 0x20); // the receiver is off
 }

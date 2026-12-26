@@ -41,7 +41,7 @@ pub use spi::{Spi, SpiConfig, SPI};
 pub use timer::{CompareConfig, Timer, TimerConfig, TIMER_0, TIMER_1, TIMER_2};
 pub use tiny_timer::{TinyTimer, TinyTimerConfig, TINY_TIMER_1};
 pub use twi::{Twi, TwiAction, TwiConfig, TWI};
-pub use usart::{Usart, UsartConfig, USART_0};
+pub use usart::{Arrived, Usart, UsartConfig, USART_0};
 pub use usi::Usi;
 pub use watchdog::{Watchdog, WatchdogConfig, WATCHDOG};
 
@@ -194,6 +194,16 @@ impl Avr {
     pub fn receive(&mut self, usart: u8, value: u8) -> bool {
         let usart = self.usarts.get_mut(usize::from(usart));
         usart.is_some_and(|usart| usart.receive(&mut self.cpu, value))
+    }
+
+    /// A byte has arrived at a serial port, all of it: for a host that listens to the pin itself, bit by bit,
+    /// instead of [`Avr::receive`]. An interrupt that it causes comes at once, as after an event of the chip
+    /// itself, so this belongs between two instructions.
+    pub fn arrive(&mut self, usart: u8, arrived: Arrived) {
+        if let Some(usart) = self.usarts.get_mut(usize::from(usart)) {
+            usart.arrived(&mut self.cpu, arrived);
+            self.serve_interrupt();
+        }
     }
 
     /// Starts the program again. As in avr8js, only PC, SP and the pending interrupts are reset.
