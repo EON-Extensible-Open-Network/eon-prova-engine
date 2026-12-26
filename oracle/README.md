@@ -313,6 +313,8 @@ here.
   register empty" interrupt.
 - A byte written after an address that was not acknowledged never completes:
   `TWINT` stays clear.
+- `BREAK` is not decoded. Like any word that is no instruction it only advances
+  `pc` and counts one cycle (`cov_isa` runs one).
 - A backward jump past address 0 leaves `pc` negative; a return past the end of
   RAM leaves it `NaN` (see `hostile/`).
 
