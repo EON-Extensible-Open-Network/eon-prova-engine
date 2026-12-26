@@ -133,7 +133,8 @@ impl Usart {
         let changed = value ^ old;
         let reconfigured = match register {
             UsartRegister::ControlA => {
-                cpu.data[usize::from(address)] = value & (MPCM | U2X);
+                // The flags stay; only TXC is cleared, by a one (below).
+                cpu.data[usize::from(address)] = old & !(MPCM | U2X) | value & (MPCM | U2X);
                 cpu.clear_interrupt_by_flag(self.tx_complete(), value);
                 changed & U2X != 0
             }

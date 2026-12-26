@@ -338,6 +338,18 @@ fn two_received_bytes_wait() {
     assert_eq!([avr.read_data(UDR), avr.read_data(UDR)], [0x41, 0x42]);
 }
 
+/// DS 19.10.2: `RXCn` and `UDREn` are read only; a write to UCSR0A changes TXC, U2X and MPCM.
+#[test]
+fn writing_ucsra_keeps_the_receive_and_empty_flags() {
+    let mut avr = chip();
+    avr.write_data(UCSRB, RXEN);
+    arrive(&mut avr, 0x41);
+    avr.write_data(UCSRA, 0x02); // U2X
+    assert_eq!(data(&avr, UCSRA), RXC | UDRE | 0x02);
+    avr.write_data(UCSRA, 0x40); // clears TXC, sets nothing
+    assert_eq!(data(&avr, UCSRA), RXC | UDRE);
+}
+
 fn sent(said: &[Output]) -> usize {
     let sent = |o: &&Output| matches!(o.signal, Signal::SerialSent { .. });
     said.iter().filter(sent).count()

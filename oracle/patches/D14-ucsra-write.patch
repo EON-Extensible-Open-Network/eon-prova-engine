@@ -1,0 +1,21 @@
+D14 (docs/architecture.md, section 4.3): a write to UCSRA put only U2X and MPCM
+into it, so it also cleared RXC and UDRE. It changes TXC (cleared by a one),
+U2X and MPCM; the other bits stay (ATmega328P datasheet 19.10.2).
+
+Applies to avr8js 0.21.1, dist/cjs, on a copy under oracle/build/, after the patches with lower numbers.
+
+SPDX-License-Identifier: MIT
+SPDX-FileCopyrightText: Uri Shaked and contributors (context lines)
+SPDX-FileCopyrightText: 2026 EON contributors
+--- a/cjs/peripherals/usart.js
++++ b/cjs/peripherals/usart.js
+@@ -88,7 +88,8 @@
+         this.reset();
+         this.cpu.writeHooks[config.UCSRA] = (value, oldValue) => {
+             var _a;
+-            cpu.data[config.UCSRA] = value & (UCSRA_MPCM | UCSRA_U2X);
++            cpu.data[config.UCSRA] =
++                (oldValue & ~(UCSRA_MPCM | UCSRA_U2X)) | (value & (UCSRA_MPCM | UCSRA_U2X));
+             cpu.clearInterruptByFlag(this.TXC, value);
+             if ((value & UCSRA_CFG_MASK) !== (oldValue & UCSRA_CFG_MASK)) {
+                 (_a = this.onConfigurationChange) === null || _a === void 0 ? void 0 : _a.call(this);
