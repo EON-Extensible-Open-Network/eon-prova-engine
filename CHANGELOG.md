@@ -29,3 +29,5 @@ file into `tools/check.sh` and `clippy.toml`, and cover every crate;
   beside pin 13. Serial bytes go over the pins bit by bit, in both directions.
 - Diagnostics for a first use of the ADC, SPI or the two-wire bus, which are not simulated yet, and for an
   undefined instruction (`BadOpcode`).
+- `eon-prova-analog`: static circuits of resistors, switches, diodes, LEDs, Zener diodes and sources, solved as a pure
+  function with the same bits everywhere; checked against 60-digit arithmetic and ngspice. Not yet used by the kernel.

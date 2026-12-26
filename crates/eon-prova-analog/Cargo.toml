@@ -1,0 +1,19 @@
+# SPDX-License-Identifier: AGPL-3.0-or-later
+# SPDX-FileCopyrightText: 2026 EON contributors
+
+[package]
+name = "eon-prova-analog"
+description = "Static circuits of resistors, switches, junctions and sources, solved to the same bits everywhere."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish.workspace = true
+
+[dependencies]
+# exp and log with the same bits on every machine (docs/architecture.md, 3.5). MIT, no dependencies.
+libm = "0.2.16"
+
+[lints]
+workspace = true

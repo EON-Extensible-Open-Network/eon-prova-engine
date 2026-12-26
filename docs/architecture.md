@@ -195,8 +195,8 @@ or resistor under 1 Ω. Storage elements store **charge** `q = C·v` or **flux**
 at its end stop yields, is 1 mΩ; no element divides by less. Every junction (diode, LED, Zener) has a series resistance, with a net of its own between;
 without it 51 of 1 000 networks with extreme values failed **[M13]**.
 
-**Load errors** (not tested): a model card without a series resistance, or with one under 1 µΩ; a value that is not finite; a resistance that is still not
-positive; `Is` or `n` not positive; a value outside the range tried: resistance 1 mΩ to 10¹² Ω (a series resistance from 1 µΩ), sources up to 100 kV, `Is`
+**Load errors** (`Circuit::check` in `eon-prova-analog`): a model card without a series resistance, or with one under 1 µΩ; a value that is not finite; a resistance that is still not
+positive; `Is` or `n` not positive; a value outside the range tried: resistance 1 mΩ to 10¹² Ω (a series resistance from 1 µΩ), sources up to 1 MV, `Is`
 10⁻⁴⁰ to 10⁻³ A, `n` 0.5 to 10.
 
 ### 3.2 Integration: two-stage SDIRK (Alexander), order 2, L-stable
@@ -221,7 +221,7 @@ One-step methods also make the pending step cheap to discard: the state at its s
 gave a worst error of 50 µV at 36 steps per edge (490 Hz, τ = 1 ms), 10⁻³ gave 447 µV at 13.5 steps. One step of a 10-bit ADC at 5 V is 4.9 mV.
 
 ### 3.3 Newton and convergence
-1. Newton with the junction limiter of SPICE; a junction between two fixed nets is not limited. "Limited" is what the limiter decided, never a comparison of
+1. Newton with the junction limiter of SPICE (no junction lies between two fixed nets, because of the net inside it). "Limited" is what the limiter decided, never a comparison of
    recomputed voltages. Converged when all three hold: nothing was limited; the last move was under `1 µV + 10⁻⁶·|v|` (branch currents `1 nA + 10⁻⁶·|i|`);
    and in every row `r`, with residual `f`, Jacobian `J` and unknowns `x`:
    `|f_r| ≤ base + 10⁻⁶·T_r + 4·2⁻⁵³·( Σ_c |J_rc·x_c| + |Σ_c J_rc|·V_fix )`
@@ -230,6 +230,7 @@ gave a worst error of 50 µV at 36 steps per edge (490 Hz, τ = 1 ms), 10⁻³ g
    networks failed **[M13]**. At most 50 iterations; at the 50th the last move is not asked for when every row is within the rounding part alone.
 2. Dynamic: halve the step, down to 1 ns. Static: first the ladder, a conductance to 0 V on every net, 10⁻³ S down to 10⁻¹² S by decades, each rung from
    the last one. Then the ramp: sources from 0, first step 0.1, × 1.5 after success, × 0.25 after failure, stop under 10⁻⁶ or after 400 steps. Then item 3.
+   A solve also gives up after 2·10⁹ operations, or when the elimination needs more than 2²⁴ (a dense circuit of 360 unknowns).
 3. Still nothing: the island is failed, `SolverFailed` names its parts, the simulation **stops**. It never shows the last iterate as a result.
 
 For static islands, items 1 and 2 with §2.2 and §3.1 were checked on 49 200 networks against 60-digit arithmetic: no failure, and no net that is firmly
@@ -240,7 +241,8 @@ held was off by more than 1 mV + 0.1 % **[M13]**.
 - **Switches:** two-valued resistors, 10 mΩ closed (attribute), open = absent. No topology change. A switch changes at an event, so it is a breakpoint like
   any drive.
 - **Ideal sources:** to ground they make fixed nets and vanish; elsewhere they cost a branch current. Two different ideal sources on one net is a load
-  error (`SupplyShort`), and so is a loop of ideal floating sources (not tested).
+  error (`SupplyShort`), and so is a loop of ideal floating sources. An element with both ends on one net is left out of the
+  equations: a source of 10⁸ A in a loop on one net drowned everything else on it.
 
 ### 3.4 Matrices
 One path for all sizes: order the pivots (Markowitz count, threshold 10⁻³) and **record the elimination as a list of operations** on a flat array; each
@@ -253,7 +255,7 @@ against dense LU with row pivoting:
 | recorded, ns | 12 | 29 | 75 | 179 | 514 | 974 | 3 295 | 15 395 |
 
 It wins at every size, and the answers agree to 3·10⁻¹⁴. A pivot below 10⁻³ of its column forces a new order: in a static island for that solve only, in a
-dynamic one from then on. The search for the order works on sparse rows (not tested): the dense search of the trial grows with n³ and took 0.24 s at 540
+dynamic one from then on. The search for the order works on sparse rows (900 unknowns in a grid: well under a second in a test build): the dense search of the trial grows with n³ and took 0.24 s at 540
 unknowns and up to 45 s at 839. The largest island tried had 922 unknowns; the limit is in §10. Rejected: a dense path for small islands (a second path to
 test, and slower); `faer` 0.24 (MIT, good, a large tree for islands of ten); KLU (LGPL and C).
 
