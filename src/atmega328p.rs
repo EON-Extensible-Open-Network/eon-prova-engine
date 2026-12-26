@@ -182,6 +182,7 @@ struct Serial {
     /// A byte in UDR while the one before is still in the shift register. The chip has room for one, and
     /// ignores what a program writes on top of it.
     waiting: Option<Byte>,
+    /// The level of RXD since its last change. A frame begins with one.
     line: Level,
     receiver: Option<Shift<Receiver>>,
     /// When the frame in `receiver` is over.
@@ -408,7 +409,6 @@ impl Atmega328p {
             format: self.format(),
             bit: u64::from(usart.bit_cycles(cpu)),
         };
-        self.serial.shift_out(cycle);
         if self.serial.sender.is_none() {
             self.serial.send(cycle, byte);
         } else if self.serial.waiting.is_none() {
@@ -506,11 +506,7 @@ impl Atmega328p {
         self.avr = avr;
         self.cycles = Cycles::from_tick(tick);
         self.ports = [(0, 0); 3];
-        self.serial = Serial {
-            line: self.serial.line,
-            ..Serial::default()
-        };
-        self.announced = None;
+        self.serial = Serial::default();
     }
 }
 
@@ -603,5 +599,40 @@ impl Core for Atmega328p {
 
     fn boxed_clone(&self) -> Option<Box<dyn Core>> {
         Some(Box::new(self.clone()))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_chip_needs_enough_volts() {
+        for (volts, next) in [
+            (0.0, SimTime::NEVER),
+            (1.7, SimTime::NEVER),
+            (3.3, SimTime::ZERO),
+        ] {
+            let mut chip = Atmega328p::new(&[], &[], 16_000_000, Freq::hz(16_000_000).unwrap());
+            chip.supply(SimTime::ZERO, volts);
+            assert_eq!(chip.next_at(), next);
+        }
+    }
+
+    #[test]
+    fn a_cycle_begins_at_a_tick_of_the_oscillator_and_the_other_way_round() {
+        let mut cycles = Cycles::from_tick(100);
+        cycles.change(10, 4);
+        cycles.change(20, 256);
+        assert_eq!(
+            [10, 20, 21, 30].map(|c| cycles.tick_of(c)),
+            [150, 150, 406, 2710]
+        );
+        for (tick, cycle) in [(0, 20), (150, 20), (151, 21), (406, 21), (407, 22)] {
+            assert_eq!(cycles.cycle_at(tick), cycle);
+        }
+        // Whatever a host or a program makes of it, nothing overflows.
+        assert_eq!(cycles.tick_of(u64::MAX), u64::MAX);
+        assert!(cycles.cycle_at(u64::MAX) > 1 << 55);
     }
 }

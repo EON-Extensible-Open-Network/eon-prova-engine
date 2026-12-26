@@ -5,6 +5,7 @@
 
 use crate::programs::{blink, echo, serial, EIGHT_N_ONE};
 use crate::{assembled, edges_until, load, monitor, monitor_times, run, unos, us};
+use eon_prova_engine::firmware::Segment;
 use eon_prova_engine::{
     Circuit, ControlValue, Diagnostic, FrameMark, Level, Options, PartSpec, PinRef, RunStatus,
     SimTime, Simulation, StreamId, Work,
@@ -50,6 +51,28 @@ fn what_is_typed_reaches_the_program_and_its_answer_the_monitor() {
 }
 
 #[test]
+fn a_spike_is_no_start_bit() {
+    // Holds the line, pulls it down for a moment, and lets go of it.
+    let spike = "sbi 0x05, 5\n sbi 0x04, 5\n ldi r16, 200
+wait:   dec r16\n brne wait
+        cbi 0x05, 5\n sbi 0x05, 5\n cbi 0x04, 5\n cbi 0x05, 5
+loop:   rjmp loop";
+    let circuit = unos(&[("uno", &echo()), ("other", spike)], &["uno:0 other:13"]);
+    let mut simulation = load(&circuit, &Options::default());
+    let edges = edges_until(&mut simulation, "uno:0", us(300));
+    let levels: Vec<Level> = edges.iter().map(|e| e.1).collect();
+    assert_eq!(levels, [Level::Low, Level::High]);
+    assert!(edges[1].0 - edges[0].0 <= 2 * CYCLE);
+    let typed = type_in(&mut simulation, b"x");
+    run(&mut simulation, us(1_000));
+    let times = monitor_times(&simulation, "uno");
+    assert_eq!(times.iter().map(|b| b.byte).collect::<Vec<_>>(), [b'x']);
+    // The byte is not mixed up with the spike before it.
+    let answer = times[0].began.since(typed).ps();
+    assert!((10 * BIT + 5 * CYCLE..10 * BIT + 20 * CYCLE).contains(&answer));
+}
+
+#[test]
 fn a_monitor_that_is_set_to_a_rate_stays_there() {
     let hear = |baud: f64| {
         let source = format!(
@@ -82,8 +105,132 @@ loop:   rjmp loop",
     run(&mut simulation, us(1_000));
     let bytes = monitor_times(&simulation, "uno");
     assert_eq!(bytes.iter().map(|b| b.byte).collect::<Vec<_>>(), [1, 2]);
-    // The second follows the first without a gap.
+    // The second follows the first without a gap, and every bit is in its place.
     assert_eq!(bytes[1].began.since(bytes[0].began).ps(), 10 * BIT);
+    let mut simulation = uno(&source);
+    let edges = edges_until(&mut simulation, "uno:1", us(1_000));
+    let start = bytes[0].began.ps();
+    let bits: Vec<u64> = edges[1..].iter().map(|e| (e.0 - start) / BIT).collect();
+    assert!(edges[1..].iter().all(|e| (e.0 - start).is_multiple_of(BIT)));
+    assert_eq!(bits, [0, 1, 2, 9, 10, 12, 13, 19]);
+}
+
+#[test]
+fn the_ninth_bit_is_sent() {
+    let source = "ldi r16, 6\n sts 0xc2, r16\n ldi r16, 0x0d\n sts 0xc1, r16
+        ldi r18, 0\n sts 0xc6, r18\nloop: rjmp loop";
+    let mut simulation = uno(source);
+    let edges = edges_until(&mut simulation, "uno:1", us(100));
+    // The start bit and eight zeros of 16 cycles each, then a one.
+    assert_eq!(edges.len(), 3);
+    assert_eq!(edges[2].0 - edges[1].0, 9 * 16 * CYCLE);
+}
+
+#[test]
+fn the_serial_port_takes_its_pins_from_the_port() {
+    // Both pins are outputs and low before the port is switched on.
+    let source = echo().replace("start:", "start: sbi 0x0a, 0\n sbi 0x0a, 1\n");
+    let mut simulation = uno(&source);
+    let edges = edges_until(&mut simulation, "uno:1", us(100));
+    let levels: Vec<Level> = edges.iter().map(|e| e.1).collect();
+    assert_eq!(levels, [Level::High, Level::Low, Level::High]);
+    type_in(&mut simulation, b"ok");
+    run(&mut simulation, us(1_000));
+    assert_eq!(monitor(&simulation, "uno"), b"ok");
+}
+
+#[test]
+fn the_monitor_follows_a_clock_that_changes_later() {
+    let source = format!(
+        "{}
+        ldi r16, 0x80\n ldi r17, 3\n sts 0x61, r16\n sts 0x61, r17
+        ldi r18, 0x41\n sts 0xc6, r18
+loop:   rjmp loop",
+        serial(EIGHT_N_ONE)
+    );
+    let mut simulation = uno(&source);
+    run(&mut simulation, us(2_000));
+    assert_eq!(monitor(&simulation, "uno"), [0x41]);
+}
+
+/// Sends the byte at the end of a program with an odd length.
+#[test]
+fn the_last_byte_of_an_odd_program_is_there() {
+    let source = format!(
+        "{} ldi r30, 0\n ldi r31, 1\n lpm r18, Z\n sts 0xc6, r18\nloop: rjmp loop",
+        serial(EIGHT_N_ONE)
+    );
+    let mut circuit = unos(&[("uno", &source)], &[]);
+    circuit.programs[0].1.segments.push(Segment {
+        address: 0x100,
+        bytes: vec![0x41],
+    });
+    let mut simulation = load(&circuit, &Options::default());
+    run(&mut simulation, us(200));
+    assert_eq!(monitor(&simulation, "uno"), [0x41]);
+}
+
+#[test]
+fn the_eeprom_comes_from_the_program_and_survives_a_reset() {
+    // Sends the first byte of the EEPROM and puts the next number there.
+    let source = format!(
+        "{}
+        ldi r16, 0\n sts 0x41, r16\n sts 0x42, r16
+        sbi 0x1f, 0
+        lds r18, 0x40
+        sts 0xc6, r18
+        inc r18
+        sts 0x40, r18
+        sbi 0x1f, 2
+        sbi 0x1f, 1
+loop:   rjmp loop",
+        serial(EIGHT_N_ONE)
+    );
+    let mut circuit = unos(&[("uno", &source)], &[]);
+    circuit.programs[0].1.eeprom = Some(vec![7]);
+    let mut simulation = load(&circuit, &Options::default());
+    run(&mut simulation, us(10_000));
+    press(&mut simulation, 1.0);
+    run(&mut simulation, us(10_100));
+    press(&mut simulation, 0.0);
+    run(&mut simulation, us(20_000));
+    assert_eq!(monitor(&simulation, "uno"), [7, 8]);
+}
+
+#[test]
+fn after_a_reset_the_pins_still_read_what_is_on_them() {
+    let source = "sbi 0x04, 5\nloop: sbic 0x09, 2\n sbi 0x05, 5\n rjmp loop";
+    let circuit = unos(&[("uno", source)], &["uno:2 uno:5V"]);
+    let mut simulation = load(&circuit, &Options::default());
+    let led = simulation.probe(&PinRef::new("uno", "13"), 100).unwrap();
+    run(&mut simulation, us(10));
+    press(&mut simulation, 1.0);
+    run(&mut simulation, us(20));
+    press(&mut simulation, 0.0);
+    run(&mut simulation, us(30));
+    let mut edges = Vec::new();
+    simulation.edges(led, 0, &mut edges);
+    let levels: Vec<Level> = edges.iter().map(|e| e.level).collect();
+    assert_eq!(levels, [Level::High, Level::Low, Level::High]);
+}
+
+#[test]
+fn a_board_can_let_another_one_begin_later() {
+    // Pin 13 of `a` is low from time 0 on. In cycle 1602 it goes high, and `b` begins with the next cycle.
+    let hold = "sbi 0x04, 5\n ldi r16, 200
+wait:   nop\n nop\n nop\n nop\n nop
+        dec r16\n brne wait
+        sbi 0x05, 5
+loop:   rjmp loop";
+    let source = "sbi 0x04, 5\nloop: sbi 0x03, 5\n rjmp loop";
+    let circuit = unos(&[("a", hold), ("b", source)], &["a:13 b:RESET"]);
+    let mut simulation = load(&circuit, &Options::default());
+    let started = simulation.probe(&PinRef::new("a", "13"), 10).unwrap();
+    let edges = edges_until(&mut simulation, "b:13", us(110));
+    let mut start = Vec::new();
+    simulation.edges(started, 0, &mut start);
+    assert_eq!(start.len(), 1);
+    assert_eq!(edges[0].0, start[0].at.ps() + (1 + 2) * CYCLE);
 }
 
 #[test]
@@ -171,6 +318,14 @@ fn a_bare_chip_has_its_own_clock_and_needs_a_supply() {
         .map(|d| d.what.code)
         .collect();
     assert_eq!(codes, [Diagnostic::NOT_POWERED]);
+
+    // It costs nothing either.
+    let mut alone = chip(source, &[]);
+    alone.parts.retain(|p| p.id == "chip");
+    alone.programs.retain(|(id, _)| id == "chip");
+    let mut simulation = load(&alone, &Options::default());
+    let status = simulation.run_until(us(1_000_000), Work::new(1_000));
+    assert_eq!(status, RunStatus::Reached);
 }
 
 #[test]
