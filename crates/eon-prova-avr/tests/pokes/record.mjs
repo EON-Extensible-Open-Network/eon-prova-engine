@@ -21,7 +21,26 @@ let seed;
 const random = () => (seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0) >>> 8;
 let hash;
 const mix = (byte) => (hash = Math.imul(hash ^ byte, 0x01000193) >>> 0);
-const signal = (...bytes) => bytes.forEach((byte) => mix(byte & 0xff));
+
+// What a step has said. All of it comes in the same cycle, and there only the order of the changes of each
+// pin counts: avr8js lets the timers that make a step in one cycle do it in the order of their scheduling.
+let changes; // by port: first old value, last value, [pin, level]
+let signals;
+const signal = (...bytes) => signals.push(bytes.map((byte) => byte & 0xff));
+function portSignal(port, value, old) {
+  const said = (changes[port] ??= { old, last: old, pins: [] });
+  for (let pin = 0; pin < 8; pin++) {
+    if (((said.last ^ value) >> pin) & 1) said.pins.push([pin, (value >> pin) & 1]);
+  }
+  said.last = value;
+}
+function mixSignals() {
+  changes.forEach(({ old, last, pins }, port) => {
+    [1, port, old, last, ...pins.sort((a, b) => a[0] - b[0]).flat()].forEach(mix); // the sort is stable
+  });
+  const difference = (a, b) => a.map((byte, i) => byte - b[i]).find((d) => d !== 0) ?? 0;
+  signals.sort(difference).flat().forEach(mix); // those of a kind have the same length
+}
 
 const range = (from, to) => Array.from({ length: to - from + 1 }, (_, i) => from + i);
 const REGISTERS = {
@@ -121,12 +140,14 @@ for (const [name, build] of Object.entries({ atmega328p, attiny85 })) {
     adc.onADCRead = (input) => (signal(11, input.type), read(input));
     for (let i = 0; i < adc.channelValues.length; i++) adc.channelValues[i] = i * 0.7;
     adc.aref = 3.3;
-    ports.forEach((port, i) => port.addListener((value, old) => signal(1, i, value, old)));
+    ports.forEach((port, i) => port.addListener((value, old) => portSignal(i, value, old)));
     const reset = cpu.reset.bind(cpu);
     cpu.reset = () => (signal(12), reset());
 
     let register = registers[0];
     for (let step = 0; step < STEPS; step++) {
+      changes = [];
+      signals = [];
       const what = random() & 31;
       if (what < 12) {
         if (random() & 3) register = registers[random() % registers.length];
@@ -149,6 +170,7 @@ for (const [name, build] of Object.entries({ atmega328p, attiny85 })) {
         cpu.cycles += a & 3 ? 1 + (b & 3) : b & (0xffff >> (a >>> 4 & 15));
         cpu.tick();
       }
+      mixSignals();
       cpu.data.forEach(mix);
       for (const n of [cpu.pc, cpu.cycles]) for (const s of [0, 8, 16, 24]) mix((n >>> s) & 0xff);
       for (const port of ports) for (let pin = 0; pin < 8; pin++) mix(port.pinState(pin));

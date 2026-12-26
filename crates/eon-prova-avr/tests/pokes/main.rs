@@ -4,7 +4,8 @@
 //! Random reads and writes of the registers of two whole chips, with time, pins, serial bytes, SPI and
 //! two-wire answers in between, do what they do in avr8js 0.21.1 with the corrections of `oracle/patches`.
 //! `expected.txt` comes from `record.mjs` and has one hash per run over all data, PC, cycles, pins and
-//! signals after every step. For more runs, record another file and name it in `EON_PROVA_POKES`.
+//! signals after every step. Of the signals of a step, all of the same cycle, only the order of the changes
+//! of each pin counts. For more runs, record another file and name it in `EON_PROVA_POKES`.
 
 use eon_prova_avr::{
     AdcConfig, AdcInput, AdcReference, Avr, ClockConfig, CompareConfig, EepromConfig,
@@ -185,44 +186,95 @@ fn attiny85() -> Avr {
     avr
 }
 
-/// Hashes what the chip has said, and answers.
-fn hear(avr: &mut Avr, hash: &mut Hash) {
+/// What a port has said in one step.
+struct Changes {
+    /// Before the first and after the last change.
+    old: u8,
+    last: u8,
+    /// Pin and level, in the order of time.
+    pins: Vec<(u8, u8)>,
+}
+
+/// What the chip has said in one step.
+#[derive(Default)]
+struct Said {
+    ports: [Option<Changes>; 3],
+    others: Vec<Vec<u8>>,
+}
+
+impl Said {
+    fn port(&mut self, port: u8, value: u8, old: u8) {
+        let slot = &mut self.ports[usize::from(port)];
+        let said = slot.get_or_insert_with(|| Changes {
+            old,
+            last: old,
+            pins: Vec::new(),
+        });
+        for pin in 0..8 {
+            if (said.last ^ value) >> pin & 1 != 0 {
+                said.pins.push((pin, value >> pin & 1));
+            }
+        }
+        said.last = value;
+    }
+
+    /// Only the order of the changes of each pin counts.
+    fn mix_into(mut self, hash: &mut Hash) {
+        for (port, said) in self.ports.into_iter().enumerate() {
+            if let Some(mut said) = said {
+                hash.mix(&[1, port as u8, said.old, said.last]);
+                said.pins.sort_by_key(|&(pin, _)| pin); // keeps the order of equal ones
+                for (pin, level) in said.pins {
+                    hash.mix(&[pin, level]);
+                }
+            }
+        }
+        self.others.sort();
+        for signal in self.others {
+            hash.mix(&signal);
+        }
+    }
+}
+
+/// Collects what the chip has said, and answers.
+fn hear(avr: &mut Avr, said: &mut Said) {
     let mut outputs = Vec::new();
     avr.cpu.take_outputs(&mut outputs);
     let Avr {
         cpu, spis, twis, ..
     } = avr;
     for output in outputs {
+        let mut mix = |signal: &[u8]| said.others.push(signal.to_vec());
         match output.signal {
             Signal::Port {
                 port, value, old, ..
-            } => hash.mix(&[1, port, value, old]),
-            Signal::SerialSent { value, .. } => hash.mix(&[2, value]),
-            Signal::SerialReceived { value, .. } => hash.mix(&[3, value]),
-            Signal::SerialConfig { .. } => hash.mix(&[4]),
+            } => said.port(port, value, old),
+            Signal::SerialSent { value, .. } => mix(&[2, value]),
+            Signal::SerialReceived { value, .. } => mix(&[3, value]),
+            Signal::SerialConfig { .. } => mix(&[4]),
             Signal::SpiStarted { value, .. } => {
-                hash.mix(&[5, value]);
+                mix(&[5, value]);
                 spis[0].answer(cpu, value ^ 0x5a);
             }
             Signal::Twi { action, .. } => match action {
                 TwiAction::Start { repeated } => {
-                    hash.mix(&[6, u8::from(repeated)]);
+                    mix(&[6, u8::from(repeated)]);
                     twis[0].complete_start(cpu);
                 }
                 TwiAction::Connect { address, write } => {
-                    hash.mix(&[7, address, u8::from(write)]);
+                    mix(&[7, address, u8::from(write)]);
                     twis[0].complete_connect(cpu, address & 1 != 0);
                 }
                 TwiAction::Write { value } => {
-                    hash.mix(&[8, value]);
+                    mix(&[8, value]);
                     twis[0].complete_write(cpu, value & 1 != 0);
                 }
                 TwiAction::Read { ack } => {
-                    hash.mix(&[9, u8::from(ack)]);
+                    mix(&[9, u8::from(ack)]);
                     twis[0].complete_read(cpu, 0xa5);
                 }
                 TwiAction::Stop => {
-                    hash.mix(&[10]);
+                    mix(&[10]);
                     twis[0].complete_stop(cpu);
                 }
             },
@@ -233,9 +285,9 @@ fn hear(avr: &mut Avr, hash: &mut Hash) {
                     AdcInput::Constant { .. } => 2,
                     AdcInput::Temperature => 3,
                 };
-                hash.mix(&[11, kind]);
+                mix(&[11, kind]);
             }
-            Signal::WatchdogReset => hash.mix(&[12]),
+            Signal::WatchdogReset => mix(&[12]),
             Signal::ClockPrescaler(_) | Signal::Host(_) => {}
         }
     }
@@ -253,6 +305,7 @@ fn run(mut avr: Avr, registers: &[u16], seed: u32) -> String {
     }
     let mut register = registers[0];
     for _ in 0..STEPS {
+        let mut said = Said::default();
         match random.next() & 31 {
             0..12 => {
                 if random.next() & 3 != 0 {
@@ -269,18 +322,18 @@ fn run(mut avr: Avr, registers: &[u16], seed: u32) -> String {
                     value &= !4;
                 }
                 avr.write_data(register, value);
-                hear(&mut avr, &mut hash);
+                hear(&mut avr, &mut said);
             }
             12..15 => {
                 let address = registers[random.next() as usize % registers.len()];
                 let value = avr.read_data(address);
-                hear(&mut avr, &mut hash);
+                hear(&mut avr, &mut said);
                 hash.mix(&[value]);
             }
             15..17 => {
                 let [a, b, c] = [(); 3].map(|()| random.next());
                 avr.set_pin((a % ports) as u8, b as u8 & 7, c & 1 != 0);
-                hear(&mut avr, &mut hash);
+                hear(&mut avr, &mut said);
             }
             17 => {
                 let byte = random.next() as u8;
@@ -297,12 +350,13 @@ fn run(mut avr: Avr, registers: &[u16], seed: u32) -> String {
                     b & 0xffff >> (a >> 4 & 15)
                 });
                 while avr.fire_events() {
-                    hear(&mut avr, &mut hash);
+                    hear(&mut avr, &mut said);
                 }
-                hear(&mut avr, &mut hash);
+                hear(&mut avr, &mut said);
                 avr.serve_interrupt();
             }
         }
+        said.mix_into(&mut hash);
         let end = usize::from(avr.cpu.ram_end());
         hash.mix(&avr.cpu.data[..=end]);
         hash.mix(&avr.cpu.pc.to_le_bytes());

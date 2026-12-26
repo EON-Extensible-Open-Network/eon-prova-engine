@@ -2,7 +2,8 @@
 // SPDX-FileCopyrightText: 2026 EON contributors
 
 //! Real programs, run beside the records of avr8js 0.21.1 in `oracle/records`: the same state after every
-//! 64 instructions and the same events in the same cycles. The records are those of the variant `patched`,
+//! 64 instructions and the same events in the same cycles; within a cycle only the order of the changes of
+//! each pin counts. The records are those of the variant `patched`,
 //! avr8js with the corrections of `oracle/patches`, which this crate has as well.
 //!
 //! The Arduino programs have to be built first (`oracle/README.md`). Without `oracle/build` only the ones
@@ -159,9 +160,7 @@ fn compare_in_one_go(record: &Record, flash: &[u16]) -> Result<(), String> {
 
 fn check_end(mut replay: Replay, record: &Record) -> Result<(), String> {
     let last = &record.last;
-    if let Some(event) = replay.next_event() {
-        return Err(format!("missing at the end: {event:?}"));
-    }
+    replay.compare_rest()?;
     if hash(replay.state()) != last.hash {
         return Err(format!("at the end, {}", explain(&replay, last.hash)));
     }

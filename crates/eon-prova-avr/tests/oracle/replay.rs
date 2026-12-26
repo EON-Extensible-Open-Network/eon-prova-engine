@@ -31,6 +31,11 @@ pub struct Replay<'a> {
     first: bool,
     transfers: usize,
     outputs: Vec<Output>,
+    /// What each port drove when it was last heard.
+    driven: Vec<u8>,
+    /// The events of one cycle, and what the ports drove before: value and direction.
+    cycle: Vec<Event>,
+    before: Vec<(u8, u8)>,
     /// Events that were as recorded.
     pub events: usize,
 }
@@ -51,6 +56,7 @@ impl<'a> Replay<'a> {
         for twi in &mut avr.twis {
             twi.attached = true;
         }
+        let ports = avr.ports.len();
         let replay = Replay {
             avr,
             record,
@@ -61,6 +67,9 @@ impl<'a> Replay<'a> {
             first: false,
             transfers: 0,
             outputs: Vec::new(),
+            driven: vec![0; ports],
+            cycle: Vec::new(),
+            before: vec![(0, 0); ports],
             events: 0,
         };
         assert_eq!(replay.state().len(), record.data_len + replay.rest());
@@ -143,8 +152,17 @@ impl<'a> Replay<'a> {
         for output in &outputs {
             let event = match output.signal {
                 Signal::Port {
-                    port, value, ddr, ..
-                } => [1, port, value, ddr],
+                    port,
+                    value,
+                    old,
+                    ddr,
+                } => {
+                    let driven = &mut self.driven[usize::from(port)];
+                    if std::mem::replace(driven, value) != old {
+                        return Err(format!("{output:?}: it drove something else before"));
+                    }
+                    [1, port, value, ddr]
+                }
                 Signal::SerialSent { value, .. } => {
                     [2, 0, value, self.avr.cpu.data[0xc1] & 1] // TXB8
                 }
@@ -226,8 +244,7 @@ impl<'a> Replay<'a> {
         }
     }
 
-    /// Compares an event with the record. The ends of transfers and conversions and the accesses to the
-    /// EEPROM are left out: this crate does not report them, but they show in the state.
+    /// Compares an event with the record, as soon as the next cycle with an event has come.
     fn happened(&mut self, cycle: u64, [kind, a, b, c]: [u8; 4]) -> Result<(), String> {
         let found = Event {
             cycle,
@@ -236,22 +253,104 @@ impl<'a> Replay<'a> {
             b,
             c,
         };
-        let expected = self.next_event();
-        if expected == Some(found) {
-            self.events += 1;
-            return Ok(());
+        if self.cycle.first().is_some_and(|event| event.cycle != cycle) {
+            self.compare_cycle()?;
         }
-        Err(format!(
-            "event {}: {found:?}, recorded is {expected:?}",
-            self.events + 1
-        ))
+        self.cycle.push(found);
+        Ok(())
     }
 
-    pub fn next_event(&mut self) -> Option<Event> {
-        self.expected
-            .find(|event| !matches!(event.kind, 6 | 13..=16))
-            .copied()
+    /// Compares the events of the last cycle that had any. Within a cycle avr8js has its own order: that in
+    /// which its timers have scheduled their steps. So each pin has to go through the same levels and
+    /// directions, and of the other events there have to be the same.
+    fn compare_cycle(&mut self) -> Result<(), String> {
+        let Some(cycle) = self.cycle.last().map(|event| event.cycle) else {
+            return Ok(());
+        };
+        let rest = self.expected.as_slice();
+        let count = rest.iter().take_while(|e| e.cycle <= cycle).count();
+        let expected: Vec<Event> = self.expected.by_ref().take(count).copied().collect();
+        let expected: Vec<Event> = expected.into_iter().filter(is_compared).collect();
+        let mut before = self.before.clone();
+        if in_order(&expected, &mut before) != in_order(&self.cycle, &mut self.before) {
+            return Err(format!(
+                "after event {}: {:?}, recorded is {expected:?}",
+                self.events, self.cycle
+            ));
+        }
+        self.events += self.cycle.len();
+        self.cycle.clear();
+        Ok(())
     }
+
+    /// To be called at the end: nothing may be left on either side.
+    pub fn compare_rest(&mut self) -> Result<(), String> {
+        self.compare_cycle()?;
+        match self.expected.by_ref().find(|event| is_compared(event)) {
+            Some(event) => Err(format!("missing at the end: {event:?}")),
+            None => Ok(()),
+        }
+    }
+}
+
+/// The ends of transfers and conversions and the accesses to the EEPROM are left out: this crate does not
+/// report them, but they show in the state.
+fn is_compared(event: &Event) -> bool {
+    !matches!(event.kind, 6 | 13..=16)
+}
+
+/// The events of one cycle in an order that does not depend on the one they came in: every change of a pin
+/// with its cycle by port, value or direction, and pin, in its own order in time; and the other events sorted.
+/// `before` is what the ports drove, and is brought up to date.
+fn in_order(events: &[Event], before: &mut [(u8, u8)]) -> (Vec<(u64, [u8; 4])>, Vec<Event>) {
+    let mut changes = Vec::new();
+    let mut others = Vec::new();
+    for &event in events {
+        if event.kind != 1 {
+            others.push(event);
+            continue;
+        }
+        let (value, ddr) = &mut before[usize::from(event.a)];
+        for (what, old, new) in [(0, value, event.b), (1, ddr, event.c)] {
+            for pin in 0..8 {
+                if (*old ^ new) >> pin & 1 != 0 {
+                    changes.push((event.cycle, [event.a, what, pin, new >> pin & 1]));
+                }
+            }
+            *old = new;
+        }
+    }
+    changes.sort_by_key(|&(_, [port, what, pin, _])| (port, what, pin)); // keeps the order of equal ones
+    others.sort_by_key(|event| (event.kind, event.a, event.b, event.c));
+    (changes, others)
+}
+
+#[test]
+fn within_a_cycle_only_the_order_of_different_pins_is_free() {
+    let port = |b, c| Event {
+        cycle: 5,
+        kind: 1,
+        a: 0,
+        b,
+        c,
+    };
+    let order = |events: &[Event]| in_order(events, &mut [(0, 3)]);
+    let pin_0_first = order(&[port(1, 3), port(3, 3)]);
+    assert_eq!(pin_0_first, order(&[port(2, 3), port(3, 3)]));
+    assert_ne!(pin_0_first, order(&[port(1, 3)]));
+    assert_ne!(pin_0_first, order(&[port(1, 3), port(3, 3), port(3, 7)]));
+    let late = [port(1, 3), port(3, 3)].map(|event| Event { cycle: 6, ..event });
+    assert_ne!(pin_0_first, order(&late));
+    // A pin that comes back has moved.
+    assert_ne!(order(&[port(1, 3), port(0, 3)]), order(&[]));
+    // Up and down is not down and up.
+    let mut low = [(0, 3)];
+    let mut high = [(1, 3)];
+    let there_and_back = [port(1, 3), port(0, 3), port(1, 3)];
+    assert_ne!(
+        in_order(&there_and_back, &mut low),
+        in_order(&there_and_back, &mut high)
+    );
 }
 
 /// Which byte of the state has to change, and to what, for its hash to be `expected`. `None` if more than
