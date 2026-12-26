@@ -49,6 +49,7 @@ const RXEN: u8 = 0x10; // UCSRB: receiver enable
 const TXEN: u8 = 0x08; // UCSRB: transmitter enable
 const RXB8: u8 = 0x02; // UCSRB: the ninth bit that came in
 const UCSZ2: u8 = 0x04; // UCSRB: character size
+const TXB8: u8 = 0x01; // UCSRB: the ninth bit to send
 const UPM1: u8 = 0x20; // UCSRC: parity on
 const UPM0: u8 = 0x10; // UCSRC: parity odd
 const USBS: u8 = 0x08; // UCSRC: two stop bits
@@ -88,6 +89,11 @@ pub struct Usart {
     config: UsartConfig,
     index: u8,
     rx_busy: bool,
+    /// The cycle in which the frame in the shift register is out; none while that is empty.
+    tx_end: Option<u64>,
+    /// The byte in UDR behind it, with TXB8 as it was at the write. UDRE is clear while there is one.
+    tx_buffer: Option<(u8, bool)>,
+    tx_ninth: bool,
     /// The receive buffer of two, the oldest first; `waiting` of them are unread.
     buffer: [Received; 2],
     waiting: u8,
@@ -108,6 +114,9 @@ impl Usart {
             config,
             index,
             rx_busy: false,
+            tx_end: None,
+            tx_buffer: None,
+            tx_ninth: false,
             buffer: [Received::default(); 2],
             waiting: 0,
             held: None,
@@ -167,9 +176,6 @@ impl Usart {
                     self.flush(cpu);
                 }
                 cpu.data[usize::from(address)] = value;
-                if value & !old & TXEN != 0 {
-                    cpu.set_interrupt_flag(self.data_register_empty());
-                }
                 changed & (UCSZ2 | RXEN | TXEN) != 0
             }
             UsartRegister::ControlC | UsartRegister::Baud => {
@@ -187,19 +193,56 @@ impl Usart {
         }
     }
 
+    /// A write to UDR. Nothing takes it while the transmitter is off or a byte already waits.
     fn send(&mut self, cpu: &mut Cpu, value: u8) {
+        if !self.tx_enabled(cpu) || self.tx_buffer.is_some() {
+            return;
+        }
+        let ninth = cpu.data[usize::from(self.config.ucsrb)] & TXB8 != 0;
+        if self.tx_end.is_some() {
+            self.tx_buffer = Some((value, ninth));
+            cpu.clear_interrupt(self.data_register_empty(), true);
+        } else {
+            self.load(cpu, (value, ninth), cpu.cycles);
+        }
+        cpu.clear_interrupt(self.tx_complete(), true);
+    }
+
+    /// A byte goes into the shift register, at the cycle `start`.
+    fn load(&mut self, cpu: &mut Cpu, (value, ninth): (u8, bool), start: u64) {
+        let end = start.saturating_add(self.char_cycles(cpu));
+        self.tx_end = Some(end);
+        self.tx_ninth = ninth;
         cpu.emit(Signal::SerialSent {
             usart: self.index,
             value,
         });
-        cpu.add_event(Event::UsartSent(self.index), self.char_cycles(cpu));
-        cpu.clear_interrupt(self.tx_complete(), true);
-        cpu.clear_interrupt(self.data_register_empty(), true);
+        let cycles = end.saturating_sub(cpu.cycles);
+        cpu.add_event(Event::UsartSent(self.index), cycles);
     }
 
+    /// The frame is out. The byte that waits follows without a pause; what was written is finished even if
+    /// the transmitter has been switched off since.
     pub(crate) fn sent(&mut self, cpu: &mut Cpu) {
-        cpu.set_interrupt_flag(self.data_register_empty());
-        cpu.set_interrupt_flag(self.tx_complete());
+        let end = self.tx_end.take().unwrap_or(cpu.cycles);
+        if let Some(next) = self.tx_buffer.take() {
+            self.load(cpu, next, end);
+            cpu.set_interrupt_flag(self.data_register_empty());
+        } else {
+            cpu.set_interrupt_flag(self.tx_complete());
+        }
+    }
+
+    /// A reset of the chip: nothing waits to be sent or read. The frame on its way is left to end.
+    pub(crate) fn reset(&mut self, cpu: &mut Cpu) {
+        self.tx_buffer = None;
+        cpu.set_bits(self.config.ucsra, UDRE);
+        self.flush(cpu);
+    }
+
+    /// The ninth bit of the byte that [`Signal::SerialSent`] has last told of.
+    pub fn sending_ninth(&self) -> bool {
+        self.tx_ninth
     }
 
     /// Reading UDR: the oldest byte, or 0 when there is none.

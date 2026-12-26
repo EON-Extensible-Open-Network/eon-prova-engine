@@ -411,7 +411,7 @@ test from the datasheet:
 | D6 | a timer clocked from T0/T1 whose own output drives that pin recurses until the stack overflows | **a sketch can crash the simulator.** Our random programs did it. The clock change must be queued, not called |
 | D7 | interrupt entry costs 2 cycles, the datasheet says at least 4 | timing |
 | D8 | the ADC reads at the start of a conversion, the chip samples 1.5 ADC clocks later (13.5 for the first) | ripple is sampled at the wrong phase |
-| D9 | UDR has no buffer: "empty" comes when the byte is out | gaps between bytes |
+| D9 | UDR has no buffer: "empty" comes when the byte is out; every write is sent, also with TXEN off | **fixed**, as `oracle/patches/D09-*` does in avr8js; a buffer in front of the shift register, writes while UDRE is clear and with TXEN off ignored, pending bytes finished (DS 19.6, 19.10.1) |
 | D10 | a timer edge is stamped with the end of the instruction | up to 3 cycles of jitter at prescaler 1 |
 | D11 | an output that is shorted still reads its own value | conflicts invisible to the sketch |
 | D12 | `tick()` fires at most one due event per instruction, so the steps of several fast timers delay each other and everything else | **fixed**, as `oracle/patches/D12-*` does in avr8js. 16 of the 25 sketches run differently, and pin changes move by up to 15 cycles (`oracle/README.md`) |

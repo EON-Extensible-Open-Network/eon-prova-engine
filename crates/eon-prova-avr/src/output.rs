@@ -17,7 +17,7 @@ pub struct Output {
 pub enum Signal {
     /// An [`crate::Event::Host`] is due.
     Host(u32),
-    /// UDR was written: this byte leaves now, bit by bit.
+    /// A byte written to UDR has gone into the shift register: it leaves now, bit by bit.
     SerialSent { usart: u8, value: u8 },
     /// A byte that came in is complete.
     SerialReceived { usart: u8, value: u8 },

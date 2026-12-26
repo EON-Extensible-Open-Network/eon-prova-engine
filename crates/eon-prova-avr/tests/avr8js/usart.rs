@@ -84,9 +84,15 @@ fn lines(avr: &mut Avr) -> Vec<String> {
     lines
 }
 
+/// D9: a byte written while UDRE is clear is ignored, so this waits for UDRE after each one (avr8js writes
+/// them all at once).
 fn send(avr: &mut Avr, text: &str) {
     for byte in text.bytes() {
         avr.write_data(UDR0, byte);
+        while data(avr, UCSR0A) & UDRE == 0 {
+            avr.instruction();
+            avr.tick();
+        }
     }
 }
 

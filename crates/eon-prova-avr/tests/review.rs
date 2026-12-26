@@ -390,7 +390,6 @@ fn sent(said: &[Output]) -> usize {
 /// DS 19.10.1: "Data written to `UDRn` when the `UDREn` flag is not set, will be ignored by the USART
 /// transmitter." One byte is in the shift register and one in the buffer; the third is lost.
 #[test]
-#[ignore = "F21: known deviation, task L"]
 fn a_byte_for_a_full_transmitter_is_ignored() {
     let mut avr = chip();
     avr.write_data(UCSRB, TXEN);
@@ -402,11 +401,49 @@ fn a_byte_for_a_full_transmitter_is_ignored() {
 
 /// DS 19.10.1: only when "the transmitter is enabled" does it load the data and send them.
 #[test]
-#[ignore = "F22: known deviation, task L"]
 fn a_disabled_transmitter_sends_nothing() {
     let mut avr = chip();
     avr.write_data(UDR, 0x41);
     assert_eq!(sent(&run(&mut avr, 1000)), 0);
+}
+
+/// DS 19.6: the second byte waits in UDR (UDRE clear), moves on as the first ends, without a pause, and
+/// only then is UDRE set; TXC comes when both are out. Switching the transmitter off lets them finish.
+#[test]
+fn bytes_in_a_row_leave_without_a_gap() {
+    let mut avr = chip();
+    avr.write_data(UCSRB, TXEN);
+    avr.write_data(UDR, 1);
+    assert_eq!(data(&avr, UCSRA), UDRE);
+    avr.write_data(UDR, 2);
+    assert_eq!(data(&avr, UCSRA), 0);
+    let mut copy = avr.clone();
+    avr.write_data(UCSRB, 0);
+    let char_cycles = avr.usarts[0].char_cycles(&avr.cpu);
+    for chip in [&mut avr, &mut copy] {
+        let start = chip.cpu.cycles;
+        let said = run(chip, 3 * char_cycles);
+        let bytes: Vec<(u64, u8)> = said
+            .iter()
+            .filter_map(|o| match o.signal {
+                Signal::SerialSent { value, .. } => Some((o.at - start, value)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(bytes[1..], [(char_cycles, 2)]);
+        assert_eq!(data(chip, UCSRA), UDRE | 0x40);
+    }
+}
+
+#[test]
+fn a_reset_drops_the_byte_that_waits() {
+    let mut avr = chip();
+    avr.write_data(UCSRB, TXEN);
+    avr.write_data(UDR, 1);
+    avr.write_data(UDR, 2);
+    avr.reset();
+    assert_eq!(data(&avr, UCSRA) & UDRE, UDRE);
+    assert_eq!(sent(&run(&mut avr, 100_000)), 1);
 }
 
 /// Port B, both timers. Timer 0 gives PB1 as OC0B.

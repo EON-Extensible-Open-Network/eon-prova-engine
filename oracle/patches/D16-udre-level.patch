@@ -18,16 +18,3 @@ SPDX-FileCopyrightText: 2026 EON contributors
          };
          this.TXC = {
              address: this.config.txCompleteInterrupt,
-@@ -108,11 +109,11 @@
-                 this.rxLost = false;
-                 this.showRx();
-             }
-+            cpu.data[config.UCSRB] = value;
-             if (value & UCSRB_TXEN && !(oldValue & UCSRB_TXEN)) {
-                 // Enabling the transmission - mark UDR as empty
-                 cpu.setInterruptFlag(this.UDRE);
-             }
--            cpu.data[config.UCSRB] = value;
-             if ((value & UCSRB_CFG_MASK) !== (oldValue & UCSRB_CFG_MASK)) {
-                 (_a = this.onConfigurationChange) === null || _a === void 0 ? void 0 : _a.call(this);
-             }

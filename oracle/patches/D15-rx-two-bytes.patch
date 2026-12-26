@@ -20,9 +20,9 @@ SPDX-FileCopyrightText: 2026 EON contributors
 +                this.rxLost = false;
 +                this.showRx();
              }
-             if (value & UCSRB_TXEN && !(oldValue & UCSRB_TXEN)) {
-                 // Enabling the transmission - mark UDR as empty
-@@ -124,9 +127,13 @@
+             cpu.data[config.UCSRB] = value;
+             if ((value & UCSRB_CFG_MASK) !== (oldValue & UCSRB_CFG_MASK)) {
+@@ -120,9 +123,13 @@
          this.cpu.readHooks[config.UDR] = () => {
              var _a;
              const mask = (_a = rxMasks[this.bitsPerChar]) !== null && _a !== void 0 ? _a : 0xff;
@@ -39,8 +39,8 @@ SPDX-FileCopyrightText: 2026 EON contributors
              return result;
          };
          this.cpu.writeHooks[config.UDR] = (value) => {
-@@ -169,7 +176,27 @@
-         this.cpu.data[this.config.UCSRC] = UCSRC_UCSZ1 | UCSRC_UCSZ0; // default: 8 bits per byte
+@@ -159,7 +166,27 @@
+         this.txBusy = false;
          this.rxBusyValue = false;
          this.rxByte = 0;
 +        this.rxFifo = [];
@@ -67,7 +67,7 @@ SPDX-FileCopyrightText: 2026 EON contributors
      }
      get rxBusy() {
          return this.rxBusyValue;
-@@ -181,11 +208,22 @@
+@@ -201,11 +228,22 @@
              return false;
          }
          if (immediate) {

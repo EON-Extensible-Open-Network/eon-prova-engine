@@ -191,8 +191,7 @@ struct Byte {
 struct Serial {
     sender: Option<Shift<Sender>>,
     sending: Level,
-    /// A byte in UDR while the one before is still in the shift register. The chip has room for one, and
-    /// ignores what a program writes on top of it.
+    /// The next byte of the chip, told of before the last stop bit of this one is over here.
     waiting: Option<Byte>,
     /// The level of RXD since its last change. A frame begins with one.
     line: Level,
@@ -453,24 +452,18 @@ impl Atmega328p {
         }
     }
 
-    /// The program has written to UDR.
+    /// The chip has put a byte into its shift register.
     fn send(&mut self, cycle: u64, value: u8, out: &mut Vec<CoreOutput>) {
-        /// UCSR0B, and in it the ninth bit to send.
-        const UCSRB: usize = 0xc1;
-        const TXB8: u8 = 0x01;
-        let (usart, cpu) = (&self.avr.usarts[0], &self.avr.cpu);
-        if !usart.tx_enabled(cpu) {
-            return;
-        }
-        let ninth = u16::from(cpu.data[UCSRB] & TXB8) << 8;
+        let usart = &self.avr.usarts[0];
+        let ninth = u16::from(usart.sending_ninth()) << 8;
         let byte = Byte {
             value: ninth | u16::from(value),
             format: self.format(),
-            bit: u64::from(usart.bit_cycles(cpu)),
+            bit: u64::from(usart.bit_cycles(&self.avr.cpu)),
         };
         if self.serial.sender.is_none() {
             self.serial.send(cycle, byte);
-        } else if self.serial.waiting.is_none() {
+        } else {
             self.serial.waiting = Some(byte);
         }
         self.look_at_pin(self.at(cycle), TXD, out);

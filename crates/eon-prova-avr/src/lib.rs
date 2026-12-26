@@ -214,9 +214,13 @@ impl Avr {
         }
     }
 
-    /// Starts the program again. As in avr8js, only PC, SP and the pending interrupts are reset.
+    /// Starts the program again. As in avr8js, only PC, SP and the pending interrupts are reset; the serial
+    /// ports also drop the bytes that wait to be sent or read.
     pub fn reset(&mut self) {
         self.cpu.restart();
+        for usart in &mut self.usarts {
+            usart.reset(&mut self.cpu);
+        }
     }
 
     /// What happens between two instructions: every event that is due, then an interrupt. It does not wait

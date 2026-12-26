@@ -1,0 +1,105 @@
+D9 (docs/architecture.md, section 4.3): UDR had no buffer. A byte written to it
+waits there while the one before is shifted out: UDRE falls at the write and
+rises when the byte moves on, TXC when both are empty. A write while UDRE is
+clear is ignored, nothing is sent with TXEN clear, and what is pending when it
+is cleared is finished (ATmega328P datasheet 19.6, 19.10.1).
+
+Applies to avr8js 0.21.1, dist/cjs, on a copy under oracle/build/, after the patches with lower numbers.
+
+SPDX-License-Identifier: MIT
+SPDX-FileCopyrightText: Uri Shaked and contributors (context lines)
+SPDX-FileCopyrightText: 2026 EON contributors
+--- a/cjs/peripherals/usart.js
++++ b/cjs/peripherals/usart.js
+@@ -103,10 +103,6 @@
+             if (value & UCSRB_RXEN && oldValue & UCSRB_RXEN) {
+                 cpu.clearInterrupt(this.RXC);
+             }
+-            if (value & UCSRB_TXEN && !(oldValue & UCSRB_TXEN)) {
+-                // Enabling the transmission - mark UDR as empty
+-                cpu.setInterruptFlag(this.UDRE);
+-            }
+             cpu.data[config.UCSRB] = value;
+             if ((value & UCSRB_CFG_MASK) !== (oldValue & UCSRB_CFG_MASK)) {
+                 (_a = this.onConfigurationChange) === null || _a === void 0 ? void 0 : _a.call(this);
+@@ -128,25 +124,17 @@
+             return result;
+         };
+         this.cpu.writeHooks[config.UDR] = (value) => {
+-            if (this.onByteTransmit) {
+-                this.onByteTransmit(value);
+-            }
+-            if (this.onLineTransmit) {
+-                const ch = String.fromCharCode(value);
+-                if (ch === '\n') {
+-                    this.onLineTransmit(this.lineBuffer);
+-                    this.lineBuffer = '';
+-                }
+-                else {
+-                    this.lineBuffer += ch;
+-                }
+-            }
+-            this.cpu.addClockEvent(() => {
+-                cpu.setInterruptFlag(this.UDRE);
+-                cpu.setInterruptFlag(this.TXC);
+-            }, this.cyclesPerChar);
++            if (!this.txEnable || this.txBuffer !== null) {
++                return;
++            }
++            if (this.txBusy) {
++                this.txBuffer = value;
++                this.cpu.clearInterrupt(this.UDRE);
++            }
++            else {
++                this.transmit(value, this.cpu.cycles);
++            }
+             this.cpu.clearInterrupt(this.TXC);
+-            this.cpu.clearInterrupt(this.UDRE);
+         };
+         this.cpu.writeHooks[config.UBRRH] = (value) => {
+             var _a;
+@@ -165,12 +153,44 @@
+         this.cpu.data[this.config.UCSRA] = UCSRA_UDRE;
+         this.cpu.data[this.config.UCSRB] = 0;
+         this.cpu.data[this.config.UCSRC] = UCSRC_UCSZ1 | UCSRC_UCSZ0; // default: 8 bits per byte
++        this.txBuffer = null;
++        this.txBusy = false;
+         this.rxBusyValue = false;
+         this.rxByte = 0;
+         this.lineBuffer = '';
+     }
+     get rxBusy() {
+         return this.rxBusyValue;
++    }
++    // Into the shift register at the cycle `start`; its end takes the byte that waits in UDR.
++    transmit(value, start) {
++        if (this.onByteTransmit) {
++            this.onByteTransmit(value);
++        }
++        if (this.onLineTransmit) {
++            const ch = String.fromCharCode(value);
++            if (ch === '\n') {
++                this.onLineTransmit(this.lineBuffer);
++                this.lineBuffer = '';
++            }
++            else {
++                this.lineBuffer += ch;
++            }
++        }
++        this.txBusy = true;
++        const end = start + this.cyclesPerChar;
++        this.cpu.addClockEvent(() => {
++            const next = this.txBuffer;
++            if (next === null) {
++                this.txBusy = false;
++                this.cpu.setInterruptFlag(this.TXC);
++            }
++            else {
++                this.txBuffer = null;
++                this.transmit(next, end);
++                this.cpu.setInterruptFlag(this.UDRE);
++            }
++        }, end - this.cpu.cycles);
+     }
+     writeByte(value, immediate = false) {
+         var _a;

@@ -18,4 +18,4 @@ SPDX-FileCopyrightText: 2026 EON contributors
 +                this.rxByte = 0;
                  cpu.clearInterrupt(this.RXC);
              }
-             if (value & UCSRB_TXEN && !(oldValue & UCSRB_TXEN)) {
+             cpu.data[config.UCSRB] = value;
