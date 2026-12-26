@@ -23,7 +23,9 @@ file into `tools/check.sh` and `clippy.toml`, and cover every crate;
   that is due after an instruction happens there and then, not one thing per instruction.
 - `eon-prova-kernel`: nets with drives behind conductances, instants, chips and reacting
   parts, groups of what can influence each other, view closings, probes, serial bytes and
-  the hash of the trace. It knows no chip and no part.
+  the hash of the trace. It knows no chip and no part. Resistors, switches, junctions and sources join
+  nets into islands, which are solved when something changes and remembered; voltages, currents and
+  ampere-seconds can be read at any time, and too much current is reported.
 - `eon-prova-engine` itself: a circuit of boards with their programs becomes a simulation.
   The first board is the Arduino Uno R3 with its serial monitor, reset button and the LED
   beside pin 13. Serial bytes go over the pins bit by bit, in both directions.

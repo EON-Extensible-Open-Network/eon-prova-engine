@@ -140,6 +140,12 @@ and 118 of 1 000 battery-and-LED circuits without ground failed; with it none **
 fixed or reference net is *barely held*: meters show its value marked "floating". Its last mV may be rounding. The mark also falls on some right values
 (inside an underfed LED string), so it marks the number and never hides it.
 
+**In the kernel.** The drives of the pins are the first elements of an island's circuit, then come the elements of the parts, both in canonical order, so an
+answer does not depend on what else is loaded. An island with more than 1 024 numbers (inputs, nets, elements) remembers fewer than 64 states, at least 2. A
+forgotten state leaves its ampere-seconds behind. A net that nothing holds shows the solver's number with the mark `Not`, while the pins on it keep their
+levels. A supply or ground pin of a part on a net that is not fixed is refused at load (`SupplyNotFixed`): "`High` is a resistor to that net" (§2.1) is not
+built. Over-currents of pins are looked for whenever an island is solved, not on bare nets, whose edges would pay for it.
+
 **What happens when something is clipped to a digital net:**
 
 | Clipped on | Effect |
@@ -573,7 +579,7 @@ timers and 32 controls; parts that are only metal and elements have no such limi
 Protocol helpers (`I2cTarget`, `SpiTarget`, `UartLine`) are plain state machines fed with edges, each used by several parts and by the wire engines' tests.
 
 ### 5.2 Where definitions live; other people's chips
-Built-in parts: one folder each in the parts crate. Pictures and pin positions belong to the application; the engine knows names only. Wokwi type names are
+Built-in parts: one module each, `src/parts/<name>.rs` (§12). Pictures and pin positions belong to the application; the engine knows names only. Wokwi type names are
 mapped by the importer in `eon-prova-core`.
 
 Custom chips later attach as a `Behaviour` that calls a WebAssembly module. Wokwi's C API maps onto `Ctx`: `pin_write`/`pin_mode` → `drive`;
@@ -719,6 +725,10 @@ pub struct FrameMark(u64);                             // the number k of a view
   (A·s). The host subtracts the value of its previous frame and divides by the simulated time between the two marks. For static islands the engine keeps
   whole picoseconds per remembered state and multiplies at the closing; for dynamic ones it adds committed steps, and reads the open one by interpolation,
   so a closing shapes no step.
+  *As built:* the integral is not a view and not in the trace. `Kernel::element` gives the current, the ampere-seconds since the start and the time they
+  belong to, at any moment and without an effect; the host subtracts as above. `net`, `net_volts` and `pin_amps` give the rest of what a person asks a
+  wire. The current in one wire is not known here, a net is one node: it follows from the currents at the pins on one side of the wire, which add up to 0
+  over a net. Several ideal supplies on one net share its current in an unknown way (`None`).
 - V5 In a pause between closings (breakpoint, step) `view_now` computes all views as they stand. It is not in the trace.
 
 | Speed | Closings per real second | A window at 60 Hz sees |
@@ -752,7 +762,7 @@ has the Turkish and English text. It is raised once per cause.
 
 | Code | Severity | When |
 |---|---|---|
-| `LedOverCurrent` | warning | mean current above the LED's maximum (the missing resistor) |
+| `LedOverCurrent` | warning | mean current between two view closings above the element's maximum (the missing resistor); looked for until found once |
 | `PinOverCurrent`, `ChipOverCurrent` | error | above the absolute maximum of the pin, or the sum for the chip |
 | `SupplyOverload` | error, pauses | rail current, summed at each view closing, above what the board can give; a button shorting 5 V to GND |
 | `PinOverVoltage` | error | a pin outside its supply range (5 V into a 3.3 V board, 9 V into A0) |
@@ -811,8 +821,10 @@ Root package `eon-prova-engine` with members under `crates/`. A crate appears wi
 | `eon-prova-kernel` | nets, instants, `Core`, `Behaviour`, probes, trace | time, analog | mixed-signal simulators | 1 |
 | `eon-prova-engine` | `Circuit` → `Simulation`, chip adapters, boards | all | – | 1 |
 | `eon-prova-analog` | islands | time, libm | a small circuit solver | 2 |
-| `eon-prova-parts` | part models, protocol helpers, cards | kernel | – | 2 |
 | later: `-rp2040`, `-chips` (WebAssembly chips), `-world` (physics) | | | | |
+
+**Parts** live in the root package, `src/parts/<name>.rs`, one module each. A crate of their own would need `Builder` from the root package, which needs the
+parts: a cycle. When something outside the engine wants the parts alone, `Builder` moves out with them.
 
 Arrows point one way; `avr` never learns of time or nets, `kernel` never of a chip or part, `analog` never of digital levels. A test over `cargo metadata`
 checks it. Ported files say `AGPL-3.0-or-later AND MIT` with Uri Shaked's copyright line, and `NOTICE` carries the MIT text.

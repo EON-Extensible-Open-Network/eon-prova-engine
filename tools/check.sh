@@ -65,8 +65,7 @@ allowed() {
     eon-prova-time | eon-prova-avr | eon-prova-avrasm | eon-prova-firmware) echo "" ;;
     eon-prova-analog) echo "eon-prova-time libm" ;;
     eon-prova-kernel) echo "eon-prova-time eon-prova-analog" ;;
-    eon-prova-parts) echo "eon-prova-kernel" ;;
-    eon-prova-engine) echo "eon-prova-time eon-prova-avr eon-prova-firmware eon-prova-kernel eon-prova-analog eon-prova-parts" ;;
+    eon-prova-engine) echo "eon-prova-time eon-prova-avr eon-prova-firmware eon-prova-kernel eon-prova-analog" ;;
     eon-prova-planted) echo "" ;; # only ever exists in the copy tools/check-the-checks.sh makes
     *) return 1 ;;
   esac
