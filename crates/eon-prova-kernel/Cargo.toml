@@ -12,8 +12,8 @@ repository.workspace = true
 publish.workspace = true
 
 [dependencies]
-eon-prova-analog = { path = "../eon-prova-analog" }
-eon-prova-time = { path = "../eon-prova-time" }
+eon-prova-analog = { version = "0.0.0-alpha", path = "../eon-prova-analog" }
+eon-prova-time = { version = "0.0.0-alpha", path = "../eon-prova-time" }
 
 [lints]
 workspace = true

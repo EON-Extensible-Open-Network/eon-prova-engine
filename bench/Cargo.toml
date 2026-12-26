@@ -15,8 +15,8 @@ publish = false
 [workspace]
 
 [dependencies]
-eon-prova-avr = { path = "../crates/eon-prova-avr" }
-eon-prova-avrasm = { path = "../crates/eon-prova-avrasm" }
+eon-prova-avr = { version = "0.0.0-alpha", path = "../crates/eon-prova-avr" }
+eon-prova-avrasm = { version = "0.0.0-alpha", path = "../crates/eon-prova-avrasm" }
 
 # The budget is for a build like this one.
 [profile.release]

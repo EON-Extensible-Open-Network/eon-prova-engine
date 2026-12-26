@@ -14,8 +14,8 @@ publish.workspace = true
 [dependencies]
 
 [dev-dependencies]
-eon-prova-avrasm = { path = "../eon-prova-avrasm" }
-eon-prova-firmware = { path = "../eon-prova-firmware" }
+eon-prova-avrasm = { version = "0.0.0-alpha", path = "../eon-prova-avrasm" }
+eon-prova-firmware = { version = "0.0.0-alpha", path = "../eon-prova-firmware" }
 
 [lints]
 workspace = true
