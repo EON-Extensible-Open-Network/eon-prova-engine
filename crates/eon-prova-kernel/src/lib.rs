@@ -6,3 +6,12 @@
 //! It joins chips and parts by nets and decides who acts when. It knows no chip and no part: those come
 //! from outside. It reads no clock, file or socket and has no threads, and
 //! the order in which parts and wires are given means nothing.
+
+#![cfg_attr(
+    not(test),
+    expect(dead_code, reason = "the loop that uses all this comes next")
+)]
+
+mod net;
+
+pub use net::{Drive, Level, Of, Sense, Source};
