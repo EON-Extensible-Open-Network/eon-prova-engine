@@ -1,0 +1,540 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+// SPDX-FileCopyrightText: 2026 EON contributors
+
+//! All groups together, and what a host sees of them (docs/architecture.md, sections 4.2, 6 and 9).
+
+use crate::group::{Advance, Group};
+use crate::load::{load, Loaded, Names};
+use crate::log::{Entry, Fnv, Trace, What};
+use crate::{
+    Core, Diagnostic, Fault, Level, LoadError, Netlist, Raised, Severity, TraceMode, ViewValue,
+    Work,
+};
+use eon_prova_time::{Clock, Freq, SimTime, Span};
+use std::collections::{BTreeMap, VecDeque};
+
+/// Views close this often per simulated second. A constant, because closed views are in the trace.
+const CLOSINGS: Freq = match Freq::hz(60) {
+    Some(freq) => freq,
+    None => unreachable!(),
+};
+
+/// The log is emptied when a group has written its share of this many entries.
+const LOG_ENTRIES: usize = 1 << 16;
+const LEAST_SHARE: usize = 16;
+
+const TICK: Span = Span::from_ps(1);
+
+/// The number of a part: parts are sorted by the bytes of their ids.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct PartIx(pub u32);
+
+/// What a circuit may cost. A hostile one is refused or stopped, never followed.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Limits {
+    pub parts: usize,
+    /// Of all parts together. Never more than 65 535.
+    pub pins: usize,
+    pub wires: usize,
+    pub cores: usize,
+    /// Changes of pins that the chips of a group have announced and that are still to come.
+    pub planned_changes: usize,
+    pub probes: usize,
+    /// Of one probe. The last ones are kept.
+    pub probe_points: usize,
+    /// Of one serial port. The last ones are kept.
+    pub serial_bytes: usize,
+    /// Of [`TraceMode::Keep`]. The first ones are kept; the hash has them all.
+    pub trace_lines: usize,
+}
+
+impl Default for Limits {
+    fn default() -> Limits {
+        Limits {
+            parts: 4_096,
+            pins: 65_535,
+            wires: 65_536,
+            cores: 64,
+            planned_changes: 1_000_000,
+            probes: 64,
+            probe_points: 1_000_000,
+            serial_bytes: 1 << 20,
+            trace_lines: 1_000_000,
+        }
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Options {
+    pub limits: Limits,
+    pub trace: TraceMode,
+    /// Runs everything as if it could influence everything. Slower, and the trace is the same.
+    pub one_group: bool,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RunStatus {
+    Reached,
+    /// The work is spent. Everything up to this instant is done; the next call goes on from there.
+    Budget(SimTime),
+    /// A chip has stopped at a breakpoint. Everything up to this instant is done.
+    Paused(SimTime),
+    /// It cannot go on. Everything before this instant is done.
+    Failed(SimTime, Fault),
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum ControlValue {
+    /// The control stays there until the next one.
+    Number(f64),
+    /// The part sees them once ([`crate::Ctx::bytes`]). Several for one instant are put together.
+    Bytes(Vec<u8>),
+}
+
+/// Something from outside: a person has moved a control, or typed into a serial monitor.
+#[derive(Clone, Debug, PartialEq)]
+pub struct InputEvent {
+    pub at: SimTime,
+    pub part: PartIx,
+    pub control: u8,
+    pub value: ControlValue,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum InputError {
+    /// No such part, or it has no such control.
+    UnknownControl,
+    /// Something at this instant or later is already done.
+    TooLate,
+    /// Not a finite number.
+    Number,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ProbeError {
+    /// No such pin, or it belongs to a part that is only metal and reads nothing.
+    UnknownPin,
+    TooMany,
+}
+
+/// The number of a view closing; 0 before the first.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
+pub struct FrameMark(pub u64);
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ProbeId(usize);
+
+/// A pin reads another level from `at` on.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Edge {
+    pub at: SimTime,
+    pub level: Level,
+}
+
+/// The last items of a list, each known by its position in the whole list.
+#[derive(Clone, Debug)]
+struct Tail<T> {
+    items: VecDeque<T>,
+    most: usize,
+    /// The position of the item that comes next.
+    end: u64,
+}
+
+impl<T: Copy> Tail<T> {
+    fn new(most: usize) -> Tail<T> {
+        Tail {
+            items: VecDeque::new(),
+            most,
+            end: 0,
+        }
+    }
+
+    fn push(&mut self, item: T) {
+        self.end += 1;
+        self.items.push_back(item);
+        if self.items.len() > self.most {
+            self.items.pop_front();
+        }
+    }
+
+    fn since(&self, since: u64, out: &mut Vec<T>) -> u64 {
+        let start = self.end - self.items.len() as u64;
+        let skip = since.saturating_sub(start).min(self.items.len() as u64);
+        out.extend(self.items.range(skip as usize..));
+        self.end
+    }
+}
+
+#[derive(Clone)]
+struct Probe {
+    part: u32,
+    pin: u16,
+    /// Edges up to here belong to the time before the probe.
+    after: SimTime,
+    edges: Tail<Edge>,
+}
+
+/// A circuit while it is simulated. Plain data: [`Kernel::try_clone`] gives a second one that goes on in
+/// the same way.
+pub struct Kernel {
+    cores: Vec<Box<dyn Core>>,
+    state: State,
+}
+
+#[derive(Clone)]
+struct State {
+    names: Names,
+    /// The group and the number in it, of the parts that are not only metal.
+    places: Vec<Option<(u32, u32)>>,
+    groups: Vec<Group>,
+    /// Everything before this instant is done and in the lists below.
+    front: SimTime,
+    failed: Option<(SimTime, Fault)>,
+    closings: Clock,
+    closed: u64,
+    limits: Limits,
+    trace: Trace,
+    raised: Vec<Raised>,
+    /// Where in `raised` a cause is.
+    causes: BTreeMap<(u32, &'static str, Vec<u16>), usize>,
+    serial: BTreeMap<(u32, u8), Tail<u8>>,
+    probes: Vec<Probe>,
+    views: BTreeMap<(u32, u8), (u64, ViewValue)>,
+    recording: Vec<InputEvent>,
+    /// Entries that are not from a group.
+    log: Vec<Entry>,
+}
+
+impl Kernel {
+    pub fn new(netlist: Netlist, options: &Options) -> Result<Kernel, LoadError> {
+        let limits = &options.limits;
+        let Loaded {
+            names,
+            mut groups,
+            cores,
+            not_powered,
+            parts,
+        } = load(netlist, limits, options.one_group)?;
+        let mut places = vec![None; parts];
+        for (number, group) in groups.iter_mut().enumerate() {
+            for (local, part) in group.parts.iter().enumerate() {
+                places[part.ix as usize] = Some((number as u32, local as u32));
+            }
+            for pin in &mut group.pins {
+                pin.watched = options.trace != TraceMode::Off;
+            }
+        }
+        let not_powered = not_powered.into_iter().map(|(part, pin)| Entry {
+            at: SimTime::ZERO,
+            part,
+            what: What::Diagnostic(Diagnostic {
+                code: Diagnostic::NOT_POWERED,
+                severity: Severity::Warning,
+                pins: vec![pin],
+                values: Vec::new(),
+            }),
+        });
+        let state = State {
+            log: not_powered.collect(),
+            names,
+            places,
+            groups,
+            front: SimTime::ZERO,
+            failed: None,
+            closings: Clock::new(SimTime::ZERO, CLOSINGS),
+            closed: 0,
+            trace: Trace {
+                mode: options.trace,
+                hash: Fnv::default(),
+                lines: Vec::new(),
+                most_lines: limits.trace_lines,
+            },
+            limits: limits.clone(),
+            raised: Vec::new(),
+            causes: BTreeMap::new(),
+            serial: BTreeMap::new(),
+            probes: Vec::new(),
+            views: BTreeMap::new(),
+            recording: Vec::new(),
+        };
+        Ok(Kernel { cores, state })
+    }
+
+    /// Simulates everything up to and including `end`, or until the work is spent. Where it is cut never
+    /// changes a result.
+    pub fn run_until(&mut self, end: SimTime, mut work: Work) -> RunStatus {
+        let Kernel { cores, state } = self;
+        // Things at NEVER do not happen.
+        let end = end.min(SimTime::from_ps(u64::MAX - 1));
+        let share = (LOG_ENTRIES / state.groups.len().max(1)).max(LEAST_SHARE);
+        loop {
+            if let Some((at, fault)) = state.failed {
+                return RunStatus::Failed(at, fault);
+            }
+            if state.front > end {
+                return RunStatus::Reached;
+            }
+            if work.is_empty() {
+                return RunStatus::Budget(state.done());
+            }
+            let closing = state.closings.at(state.closed + 1);
+            let target = closing.min(end);
+            let mut paused = false;
+            for group in &mut state.groups {
+                let cores = &mut cores[group.cores.clone()];
+                if group.advance(cores, target, &mut work, share) == Advance::Paused {
+                    paused = true;
+                    break;
+                }
+            }
+            let fronts = state.groups.iter().map(Group::front);
+            state.front = fronts.fold(target.after(TICK), SimTime::min);
+            if state.front > closing {
+                work.take(1 + state.groups.len() as u64);
+                state.close(closing);
+            }
+            state.commit();
+            state.failed = state.fault();
+            if paused && state.failed.is_none() {
+                return RunStatus::Paused(state.done());
+            }
+        }
+    }
+
+    /// A control changes now: right after everything that is already done. The answer is that instant.
+    pub fn input(
+        &mut self,
+        part: PartIx,
+        control: u8,
+        value: ControlValue,
+    ) -> Result<SimTime, InputError> {
+        let last = self.state.groups.iter().map(|g| g.last).max();
+        let at = last.unwrap_or(SimTime::ZERO).after(TICK);
+        let event = InputEvent {
+            at,
+            part,
+            control,
+            value,
+        };
+        self.input_at(event).map(|()| at)
+    }
+
+    /// The same for a known instant, which has to be in the future: this replays a recording.
+    pub fn input_at(&mut self, event: InputEvent) -> Result<(), InputError> {
+        let state = &mut self.state;
+        let place = state.places.get(event.part.0 as usize).copied().flatten();
+        let (group, part) = place.ok_or(InputError::UnknownControl)?;
+        let group = &mut state.groups[group as usize];
+        if usize::from(event.control) >= group.parts[part as usize].controls.len() {
+            return Err(InputError::UnknownControl);
+        }
+        if matches!(event.value, ControlValue::Number(n) if !n.is_finite()) {
+            return Err(InputError::Number);
+        }
+        if event.at <= group.last || event.at < state.front {
+            return Err(InputError::TooLate);
+        }
+        group.input(event.at, part, event.control, event.value.clone());
+        state.recording.push(event);
+        Ok(())
+    }
+
+    /// Everything that came from outside. With the circuit it is a full replay.
+    pub fn recording(&self) -> &[InputEvent] {
+        &self.state.recording
+    }
+
+    /// Appends the latest value of every view that has changed in a closing after `since`: part (u32),
+    /// view, kind (0 level, 1 number), length (u32), bytes; little endian. The answer is the mark for the
+    /// next call.
+    pub fn frame(&self, since: FrameMark, out: &mut Vec<u8>) -> FrameMark {
+        for (&(part, view), &(closing, value)) in &self.state.views {
+            if closing > since.0 {
+                let (kind, bytes, length) = value.encode();
+                out.extend(part.to_le_bytes());
+                out.extend([view, kind]);
+                out.extend((length as u32).to_le_bytes());
+                out.extend(&bytes[..length]);
+            }
+        }
+        FrameMark(self.state.closed)
+    }
+
+    /// From now on the last `depth` level changes of a pin are kept. It changes nothing in the circuit.
+    pub fn probe(&mut self, part: PartIx, pin: u16, depth: usize) -> Result<ProbeId, ProbeError> {
+        let state = &mut self.state;
+        let place = state.places.get(part.0 as usize).copied().flatten();
+        let (group, local) = place.ok_or(ProbeError::UnknownPin)?;
+        let group = &mut state.groups[group as usize];
+        let of_part = &group.parts[local as usize];
+        if pin >= of_part.pins {
+            return Err(ProbeError::UnknownPin);
+        }
+        if state.probes.len() >= state.limits.probes {
+            return Err(ProbeError::TooMany);
+        }
+        group.pins[of_part.first_pin as usize + usize::from(pin)].watched = true;
+        state.probes.push(Probe {
+            part: part.0,
+            pin,
+            after: group.last,
+            edges: Tail::new(depth.min(state.limits.probe_points)),
+        });
+        Ok(ProbeId(state.probes.len() - 1))
+    }
+
+    /// Appends the level changes of a probe from position `since` on and returns the position after them.
+    /// If more have passed than were appended, the oldest are lost.
+    pub fn edges(&self, probe: ProbeId, since: u64, out: &mut Vec<Edge>) -> u64 {
+        let probe = self.state.probes.get(probe.0);
+        probe.map_or(0, |p| p.edges.since(since, out))
+    }
+
+    /// The same for the bytes that a part has given out with [`crate::Ctx::serial`].
+    pub fn serial(&self, part: PartIx, number: u8, since: u64, out: &mut Vec<u8>) -> u64 {
+        let bytes = self.state.serial.get(&(part.0, number));
+        bytes.map_or(0, |b| b.since(since, out))
+    }
+
+    /// In the order of their first times. The list only grows, but the counts in it change.
+    pub fn diagnostics(&self) -> &[Raised] {
+        &self.state.raised
+    }
+
+    /// Equal for equal behaviour, whatever the slices, budgets, readers and the order in the netlist.
+    pub fn trace_hash(&self) -> u64 {
+        self.state.trace.hash.0
+    }
+
+    /// One line for each entry, with [`TraceMode::Keep`].
+    pub fn trace(&self) -> &[String] {
+        &self.state.trace.lines
+    }
+
+    pub fn part(&self, id: &str) -> Option<PartIx> {
+        self.state.names.find_part(id).map(PartIx)
+    }
+
+    pub fn id_of(&self, part: PartIx) -> &str {
+        self.state.names.part(part.0)
+    }
+
+    pub fn pin(&self, part: PartIx, name: &str) -> Option<u16> {
+        self.state.names.find_pin(part.0, name)
+    }
+
+    /// How many groups there are that cannot influence each other.
+    pub fn groups(&self) -> usize {
+        self.state.groups.len()
+    }
+
+    /// A second simulation in the same state; `None` if a chip cannot be copied.
+    pub fn try_clone(&self) -> Option<Kernel> {
+        Some(Kernel {
+            cores: self
+                .cores
+                .iter()
+                .map(|c| c.boxed_clone())
+                .collect::<Option<_>>()?,
+            state: self.state.clone(),
+        })
+    }
+}
+
+impl State {
+    /// The last instant up to which everything is done.
+    fn done(&self) -> SimTime {
+        SimTime::from_ps(self.front.ps().saturating_sub(1))
+    }
+
+    /// A chip that has failed holds its group at that time. When all others have come that far the
+    /// simulation ends there, so it does not matter which group ran first.
+    fn fault(&self) -> Option<(SimTime, Fault)> {
+        let mut all = self.groups.iter().flat_map(|g| &g.chips);
+        let fault = all.find_map(|c| c.fault.filter(|_| c.next == self.front))?;
+        Some((self.front, fault))
+    }
+
+    fn close(&mut self, at: SimTime) {
+        self.closed += 1;
+        let State {
+            views, log, closed, ..
+        } = self;
+        for group in &mut self.groups {
+            group.close(at, |part, view, value| {
+                let old = views.insert((part, view), (*closed, value));
+                match old {
+                    // Bits, not numbers: NaN is a value like any other here.
+                    Some((k, old)) if old.encode() == value.encode() => {
+                        views.insert((part, view), (k, old));
+                    }
+                    _ => log.push(Entry {
+                        at,
+                        part,
+                        what: What::View { view, value },
+                    }),
+                }
+            });
+        }
+    }
+
+    /// Takes over what the groups have logged before `front`, in the canonical order.
+    fn commit(&mut self) {
+        let front = self.front;
+        let mut log = std::mem::take(&mut self.log);
+        for group in &mut self.groups {
+            if group.log.is_empty() {
+                continue;
+            }
+            group.log.sort_by_key(Entry::key);
+            let done = group.log.partition_point(|e| e.at < front);
+            log.extend(group.log.drain(..done));
+        }
+        log.sort_by_key(Entry::key);
+        let done = log.partition_point(|e| e.at < front);
+        for entry in log.drain(..done) {
+            self.take_over(&entry);
+        }
+        self.log = log;
+    }
+
+    fn take_over(&mut self, entry: &Entry) {
+        let &Entry { at, part, .. } = entry;
+        match &entry.what {
+            &What::Level { pin, level } => {
+                self.trace.add(entry, &self.names);
+                for probe in &mut self.probes {
+                    if (probe.part, probe.pin) == (part, pin) && at > probe.after {
+                        probe.edges.push(Edge { at, level });
+                    }
+                }
+            }
+            &What::Serial { port, byte } => {
+                self.trace.add(entry, &self.names);
+                let most = self.limits.serial_bytes;
+                let port = self.serial.entry((part, port));
+                port.or_insert_with(|| Tail::new(most)).push(byte);
+            }
+            What::View { .. } => self.trace.add(entry, &self.names),
+            What::Diagnostic(what) => {
+                let cause = (part, what.code, what.pins.clone());
+                if let Some(raised) = self
+                    .causes
+                    .get(&cause)
+                    .and_then(|&i| self.raised.get_mut(i))
+                {
+                    raised.count += 1;
+                    return;
+                }
+                self.trace.add(entry, &self.names);
+                self.causes.insert(cause, self.raised.len());
+                self.raised.push(Raised {
+                    what: what.clone(),
+                    part: PartIx(part),
+                    at,
+                    count: 1,
+                });
+            }
+        }
+    }
+}

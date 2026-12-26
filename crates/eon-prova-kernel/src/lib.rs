@@ -4,16 +4,27 @@
 //! The event kernel of EON Prova (docs/architecture.md, sections 1.2, 2, 4, 5 and 7).
 //!
 //! It joins chips and parts by nets and decides who acts when. It knows no chip and no part: those come
-//! from outside. It reads no clock, file or socket and has no threads, and
+//! from outside as [`Core`] and [`Behaviour`]. It reads no clock, file or socket and has no threads, and
 //! the order in which parts and wires are given means nothing.
 
-#![cfg_attr(
-    not(test),
-    expect(dead_code, reason = "the loop that uses all this comes next")
-)]
-
+mod chip;
+mod diagnostic;
+mod group;
+mod kernel;
+mod load;
+mod log;
 mod net;
+mod part;
 mod queue;
 
+pub use chip::{Core, CoreFault, CoreOutput, PinIx, Stop, Work};
+pub use diagnostic::{Contract, Diagnostic, Fault, Raised, Severity};
+pub use kernel::{
+    ControlValue, Edge, FrameMark, InputError, InputEvent, Kernel, Limits, Options, PartIx,
+    ProbeError, ProbeId, RunStatus,
+};
+pub use load::{BaudLink, LoadError, Netlist, PartSpec, PinRef, PinRole, PinSpec};
+pub use log::TraceMode;
 pub use net::{Drive, Level, Of, Sense, Source};
+pub use part::{Behaviour, Causes, Ctx, ViewValue, ViewWriter, MAX_CONTROLS, MAX_PINS, MAX_TIMERS};
 pub use queue::Delay;

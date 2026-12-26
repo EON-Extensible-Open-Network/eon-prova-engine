@@ -21,3 +21,6 @@ file into `tools/check.sh` and `clippy.toml`, and cover every crate;
 - `eon-prova-avr`: AVR microcontrollers, a port of avr8js 0.21.1. The processor with
   every peripheral that has, and an ATmega328P made of them. Unlike in avr8js, everything
   that is due after an instruction happens there and then, not one thing per instruction.
+- `eon-prova-kernel`: nets with drives behind conductances, instants, chips and reacting
+  parts, groups of what can influence each other, view closings, probes, serial bytes and
+  the hash of the trace. It knows no chip and no part.

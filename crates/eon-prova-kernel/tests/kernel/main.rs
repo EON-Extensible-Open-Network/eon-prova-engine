@@ -3,4 +3,17 @@
 
 //! The kernel with chips and parts made for the tests.
 
+#![allow(
+    clippy::unwrap_used,
+    clippy::panic,
+    reason = "these are tests, also outside the test functions"
+)]
+
 mod arrows;
+mod hostile;
+mod load;
+mod naive;
+mod ring;
+mod same;
+mod toys;
+mod uart;
