@@ -811,6 +811,7 @@ firmware is normal firmware: an endless loop spends its budget and returns.
 | D13 | a write to UCSRB with the receiver on forgot the byte that waits | **fixed**, as `oracle/patches/D13-*` does in avr8js; only reading UDR or switching the receiver off does (DS 19.10.2, 19.10.3) |
 | D14 | a write to UCSRA cleared RXC and UDRE | **fixed**, as `oracle/patches/D14-*` does in avr8js; it changes TXC (cleared by a one), U2X and MPCM only (DS 19.10.2) |
 | D15 | one received byte is kept and the next overwrites it; DOR is never set | **fixed**, as `oracle/patches/D15-*` does in avr8js; a buffer of two and the shift register, DOR, FE and UPE go with their bytes (DS 19.7.4, 19.10) |
+| D16 | serving the data register empty interrupt clears UDRE | **fixed**, as `oracle/patches/D16-*` does in avr8js; the interrupt comes while UDRE and UDRIE are set (DS 19.6.3) |
 | Frames (§9) | frames taken at random marks and speeds rebuild the same values; reading never changes the trace |
 | Properties (`proptest`) | clock inverse and no drift; Kirchhoff sums; shuffled files, random slices, probes added: same trace; parsers never panic |
 | Golden traces | the example projects, with the first difference printed by name and time |

@@ -1,0 +1,33 @@
+D16 (docs/architecture.md, section 4.3): serving the data register empty
+interrupt cleared UDRE, so a routine that only switches it off never hears of
+an empty buffer again. The interrupt comes while UDRE and UDRIE are set
+(ATmega328P datasheet 19.6.3).
+
+Applies to avr8js 0.21.1, dist/cjs, on a copy under oracle/build/, after the patches with lower numbers.
+
+SPDX-License-Identifier: MIT
+SPDX-FileCopyrightText: Uri Shaked and contributors (context lines)
+SPDX-FileCopyrightText: 2026 EON contributors
+--- a/cjs/peripherals/usart.js
++++ b/cjs/peripherals/usart.js
+@@ -77,6 +77,7 @@
+             flagMask: UCSRA_UDRE,
+             enableRegister: this.config.UCSRB,
+             enableMask: UCSRB_UDRIE,
++            constant: true,
+         };
+         this.TXC = {
+             address: this.config.txCompleteInterrupt,
+@@ -108,11 +109,11 @@
+                 this.rxLost = false;
+                 this.showRx();
+             }
++            cpu.data[config.UCSRB] = value;
+             if (value & UCSRB_TXEN && !(oldValue & UCSRB_TXEN)) {
+                 // Enabling the transmission - mark UDR as empty
+                 cpu.setInterruptFlag(this.UDRE);
+             }
+-            cpu.data[config.UCSRB] = value;
+             if ((value & UCSRB_CFG_MASK) !== (oldValue & UCSRB_CFG_MASK)) {
+                 (_a = this.onConfigurationChange) === null || _a === void 0 ? void 0 : _a.call(this);
+             }

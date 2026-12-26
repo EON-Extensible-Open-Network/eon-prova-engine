@@ -261,7 +261,8 @@ fn should_trigger_data_register_empty_interrupt_if_udre_is_set() {
     avr.tick();
     assert_eq!(avr.cpu.pc, PC_INT_UDRE);
     assert_eq!(avr.cpu.cycles, 2);
-    assert_eq!(data(&avr, UCSR0A) & UDRE, 0);
+    // D16: serving the interrupt does not clear UDRE (avr8js expects 0).
+    assert_eq!(data(&avr, UCSR0A) & UDRE, UDRE);
 }
 
 /// should trigger data TX Complete interrupt if TXCIE is set

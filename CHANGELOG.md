@@ -40,3 +40,4 @@ file into `tools/check.sh` and `clippy.toml`, and cover every crate;
 - A write to UCSR0B with the receiver on no longer forgets a byte that waits to be read (D13).
 - A write to UCSR0A no longer clears RXC and UDRE (D14).
 - Serial receive buffer of two bytes beside the shift register, with DOR (D15).
+- The data register empty interrupt is a level: serving it leaves UDRE (D16).

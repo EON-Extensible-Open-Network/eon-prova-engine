@@ -313,10 +313,9 @@ fn writing_ucsrb_does_not_lose_a_received_byte() {
 }
 
 /// DS 19.6.3: the routine "must either write new data to `UDRn` in order to clear `UDREn` or disable the data
-/// register empty interrupt, otherwise a new interrupt will occur". So serving it does not clear UDRE. Here
-/// it does, and a routine that only disables it never hears of an empty buffer again.
+/// register empty interrupt, otherwise a new interrupt will occur". So serving it does not clear UDRE.
+/// A routine that only disables it hears of the empty buffer again when it enables it.
 #[test]
-#[ignore = "F19: known deviation, task L"]
 fn serving_the_data_register_empty_interrupt_leaves_its_flag() {
     let mut avr = chip();
     avr.write_data(UCSRB, TXEN);
@@ -325,6 +324,13 @@ fn serving_the_data_register_empty_interrupt_leaves_its_flag() {
     run(&mut avr, 10);
     assert!(interrupted(&avr));
     assert_eq!(data(&avr, UCSRA) & UDRE, UDRE);
+    avr.write_data(UCSRB, TXEN);
+    avr.cpu.data[SREG] = GLOBAL_INTERRUPTS;
+    run(&mut avr, 10);
+    assert!(!interrupted(&avr));
+    avr.write_data(UCSRB, TXEN | UDRIE);
+    run(&mut avr, 10);
+    assert!(interrupted(&avr));
 }
 
 /// DS 19.10.1: "The receive buffer consists of a two level FIFO."

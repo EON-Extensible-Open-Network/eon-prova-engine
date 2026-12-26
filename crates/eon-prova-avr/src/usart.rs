@@ -134,8 +134,10 @@ impl Usart {
             .sticky(Sticky::Yes)
     }
 
+    /// A level: serving it leaves UDRE, so it comes again until UDR is written or UDRIE is cleared.
     fn data_register_empty(&self) -> Interrupt {
         self.interrupt(self.config.data_register_empty_interrupt, UDRE, UDRIE)
+            .sticky(Sticky::Yes)
     }
 
     fn tx_complete(&self) -> Interrupt {
@@ -164,10 +166,10 @@ impl Usart {
                 if old & RXEN != 0 && value & RXEN == 0 {
                     self.flush(cpu);
                 }
+                cpu.data[usize::from(address)] = value;
                 if value & !old & TXEN != 0 {
                     cpu.set_interrupt_flag(self.data_register_empty());
                 }
-                cpu.data[usize::from(address)] = value;
                 changed & (UCSZ2 | RXEN | TXEN) != 0
             }
             UsartRegister::ControlC | UsartRegister::Baud => {
