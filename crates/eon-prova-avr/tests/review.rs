@@ -418,3 +418,340 @@ fn pb1_of_an_attiny85_is_high_while_oc0b_or_oc1a_is() {
     }
     assert_eq!(low, 0);
 }
+
+const TIFR0: u16 = 0x35;
+const TIFR1: u16 = 0x36;
+const GTCCR: u16 = 0x43;
+const TCCR0A: u16 = 0x44;
+const TCCR0B: u16 = 0x45;
+const TCNT0: u16 = 0x46;
+const OCR0A: u16 = 0x47;
+const OCR0B: u16 = 0x48;
+const TCCR1A: u16 = 0x80;
+const TCCR1B: u16 = 0x81;
+const TCCR1C: u16 = 0x82;
+const TCNT1: u16 = 0x84;
+const ICR1: u16 = 0x86;
+const OCR1A: u16 = 0x88;
+const TCCR2A: u16 = 0xb0;
+const TCCR2B: u16 = 0xb1;
+const TCNT2: u16 = 0xb2;
+const OCR2A: u16 = 0xb3;
+const DDRD: u16 = 0x2a;
+const PORTD: u16 = 0x2b;
+const OCF_A: u8 = 2;
+const OCF_B: u8 = 4;
+const PORT_D: u8 = 2;
+
+fn write_wide(avr: &mut Avr, address: u16, value: u16) {
+    avr.write_data(address + 1, value.to_be_bytes()[0]);
+    avr.write_data(address, value.to_le_bytes()[0]);
+}
+
+fn read_wide(avr: &mut Avr, address: u16) -> u16 {
+    let low = avr.read_data(address);
+    u16::from_le_bytes([low, avr.read_data(address + 1)])
+}
+
+/// For how many of the 256 steps of a period pin 6 of port D is high, with fast PWM on OC0A.
+fn high_steps(ocr: u8) -> usize {
+    let mut avr = chip();
+    avr.write_data(DDRD, 0x40);
+    avr.write_data(TCCR0A, 0x83); // fast PWM, clear on match, set at 0
+    avr.write_data(TCCR0B, 2); // clock / 8
+    avr.write_data(OCR0A, ocr);
+    run(&mut avr, 2 * 256 * 8 + 4);
+    let high = |avr: &Avr| avr.pin_state(PORT_D, 6) == Some(PinState::High);
+    (0..256)
+        .filter(|_| {
+            run(&mut avr, 8);
+            high(&avr)
+        })
+        .count()
+}
+
+/// DS 14.5: "if double buffering is disabled the CPU will access the `OCR0x` directly", so what is read is what
+/// is compared. Here a value written while the timer still is in a PWM mode, where the Arduino core has put
+/// it, is read back but never used: the timer goes on with the old one, 0, and gives no interrupt.
+#[test]
+#[ignore = "F24: known deviation, task L"]
+fn a_compare_value_written_before_the_change_to_ctc_counts() {
+    let mut avr = chip();
+    avr.write_data(TCCR2A, 1); // phase correct PWM, clock / 64
+    avr.write_data(TCCR2B, 4);
+    run(&mut avr, 1000);
+    avr.write_data(OCR2A, 249);
+    avr.write_data(TCCR2A, 2); // CTC
+    assert_eq!(avr.read_data(OCR2A), 249);
+    let mut highest = 0;
+    for _ in 0..600 {
+        run(&mut avr, 64);
+        highest = highest.max(avr.read_data(TCNT2));
+    }
+    assert_eq!(highest, 249);
+}
+
+/// DS 14.7.3: "If the OCR0A is set equal to BOTTOM, the output will be a narrow spike for each MAX+1 timer
+/// clock cycle."
+#[test]
+#[ignore = "F25: known deviation, task L"]
+fn fast_pwm_with_0_is_a_narrow_spike() {
+    assert_eq!(high_steps(0), 1);
+}
+
+/// DS 14.7.3: "Setting the OCR0A equal to MAX will result in a constantly high or low output". With F25: it is
+/// high for OCR + 1 steps, because the match takes effect with the next one (figure 14-10).
+#[test]
+#[ignore = "F26: known deviation, task L"]
+fn fast_pwm_with_255_is_always_high() {
+    assert_eq!(high_steps(255), 256);
+}
+
+/// DS 14.5: "A match will set the output compare flag at the next timer clock cycle"; figure 14-11: in CTC
+/// mode this is when the counter goes from TOP to BOTTOM.
+#[test]
+#[ignore = "F27: known deviation, task L"]
+fn the_compare_flag_comes_with_the_step_after_the_match() {
+    let mut avr = chip();
+    avr.write_data(TCCR0A, 2); // CTC
+    avr.write_data(OCR0A, 9);
+    avr.write_data(TCCR0B, 5); // clock / 1024
+    while data(&avr, TIFR0) & OCF_A == 0 {
+        run(&mut avr, 16);
+    }
+    assert_eq!(avr.read_data(TCNT0), 0);
+}
+
+/// DS 14.5: "The 8-bit comparator continuously compares TCNT0 with the output compare registers"; so it also
+/// matches when the register is given the value the counter has.
+#[test]
+#[ignore = "F28: known deviation, task L"]
+fn a_compare_value_equal_to_the_counter_matches() {
+    let mut avr = chip();
+    avr.write_data(TCCR0B, 5); // clock / 1024
+    run(&mut avr, 10 * 1024 + 100);
+    let now = avr.read_data(TCNT0);
+    avr.write_data(OCR0B, now);
+    run(&mut avr, 1024);
+    assert_eq!(data(&avr, TIFR0) & OCF_B, OCF_B);
+}
+
+/// DS 14.7.2: "If the new value written to OCR0A is lower than the current value of TCNT0, the counter will
+/// miss the compare match. The counter will then have to count to its maximum value (0xFF) and wrap around".
+#[test]
+#[ignore = "F29: known deviation, task L"]
+fn a_counter_above_its_new_top_goes_on_to_255() {
+    let mut avr = chip();
+    avr.write_data(TCCR0A, 2); // CTC
+    avr.write_data(OCR0A, 200);
+    avr.write_data(TCCR0B, 3); // clock / 64
+    run(&mut avr, 150 * 64 + 10);
+    let before = avr.read_data(TCNT0);
+    avr.write_data(OCR0A, 100);
+    run(&mut avr, 10 * 64);
+    assert_eq!(avr.read_data(TCNT0), before + 10);
+}
+
+/// DS 14.5: "Whenever TCNT0 equals OCR0A or OCR0B, the comparator signals a match". A counter that turns back
+/// at 100 never equals 200.
+#[test]
+#[ignore = "F30: known deviation, task L"]
+fn a_compare_value_above_the_top_never_matches() {
+    let mut avr = chip();
+    avr.write_data(TCCR0A, 2); // CTC
+    avr.write_data(OCR0A, 100);
+    avr.write_data(OCR0B, 200);
+    avr.write_data(TCCR0B, 1);
+    run(&mut avr, 1000);
+    assert_eq!(data(&avr, TIFR0) & OCF_B, 0);
+}
+
+/// DS 14.7.2: "The waveform generated will have a maximum frequency of fOC0 = `fclk_I/O/2` when OCR0A is set to
+/// zero (0x00)": the pin toggles with every step.
+#[test]
+#[ignore = "F31: known deviation, task L"]
+fn ctc_with_0_toggles_the_pin_at_half_the_clock() {
+    let mut avr = chip();
+    avr.write_data(DDRD, 0x40);
+    avr.write_data(TCCR0A, 0x42); // CTC, toggle OC0A
+    avr.write_data(TCCR0B, 2); // clock / 8
+    let changes = run(&mut avr, 100 * 8)
+        .iter()
+        .filter(|o| matches!(o.signal, Signal::Port { port: PORT_D, .. }))
+        .count();
+    assert!(changes > 95, "{changes} changes");
+}
+
+/// DS 16.1: "The prescaler is free running, i.e., operates independently of the clock select logic of the
+/// Timer/Counter". Here every write to TCCR0B starts it again, so this timer never makes a step.
+#[test]
+#[ignore = "F32: known deviation, task L"]
+fn writing_the_same_clock_again_does_not_hold_the_timer() {
+    let mut avr = chip();
+    for _ in 0..20 {
+        avr.write_data(TCCR0B, 5); // clock / 1024
+        run(&mut avr, 1000);
+    }
+    assert!((18..=20).contains(&avr.read_data(TCNT0)));
+}
+
+/// DS 16.4.1, TSM: "the value that is written to the PSRASY and PSRSYNC bits is kept, hence keeping the
+/// corresponding prescaler reset signals asserted. This ensures that the corresponding Timer/Counters are
+/// halted".
+#[test]
+#[ignore = "F33: known deviation, task L"]
+fn gtccr_holds_the_timers() {
+    let mut avr = chip();
+    avr.write_data(GTCCR, 0x81); // TSM, PSRSYNC
+    avr.write_data(TCCR0B, 2);
+    run(&mut avr, 1000);
+    assert_eq!(avr.read_data(TCNT0), 0);
+}
+
+/// DS 15.6: "The ICR1 register can only be written when using a waveform generation mode that utilizes the
+/// ICR1 register for defining the counter's TOP value." Before that the value is lost on the chip.
+#[test]
+#[ignore = "F34: known deviation, task L"]
+fn icr1_cannot_be_written_before_its_mode_is_set() {
+    let mut avr = chip();
+    write_wide(&mut avr, ICR1, 20_000);
+    assert_eq!(read_wide(&mut avr, ICR1), 0);
+}
+
+/// DS 15.11.9, ICF1: "When the input capture register (ICR1) is set by the WGM13:0 to be used as the TOP
+/// value, the ICF1 flag is set when the counter reaches the TOP value." No part of D4: nothing is captured.
+#[test]
+#[ignore = "F35: known deviation, task L"]
+fn icf1_is_set_when_the_counter_reaches_icr1() {
+    let mut avr = chip();
+    avr.write_data(TCCR1A, 2); // fast PWM up to ICR1
+    avr.write_data(TCCR1B, 0x19);
+    write_wide(&mut avr, ICR1, 1000);
+    run(&mut avr, 3000);
+    assert_eq!(data(&avr, TIFR1) & 0x20, 0x20);
+}
+
+/// DS 14.6: with COM0A1:0 the pin shows "the internal `OC0x` register"; "If a system reset occur, the `OC0x`
+/// register is reset to 0". Here the pin starts at the level of its PORT bit.
+#[test]
+#[ignore = "F36: known deviation, task L"]
+fn a_pin_given_to_the_timer_shows_oc0a_and_not_port() {
+    let mut avr = chip();
+    avr.write_data(PORTD, 0x40);
+    avr.write_data(DDRD, 0x40);
+    avr.write_data(TCCR0A, 0x80); // clear OC0A on match; the timer stands still
+    assert_eq!(avr.pin_state(PORT_D, 6), Some(PinState::Low));
+}
+
+/// DS 15.3: "Each 16-bit timer has a single 8-bit register for temporary storing of the high byte of the
+/// 16-bit access. The same temporary register is shared between all 16-bit registers within each 16-bit
+/// timer." An interrupt that writes OCR1A between the two reads of TCNT1 spoils the high byte.
+#[test]
+#[ignore = "F37: known deviation, task L"]
+fn the_temporary_high_byte_is_shared_by_reads_and_writes() {
+    let mut avr = chip();
+    write_wide(&mut avr, TCNT1, 0x1234);
+    run(&mut avr, 4);
+    assert_eq!(avr.read_data(TCNT1), 0x34);
+    avr.write_data(OCR1A + 1, 0x56);
+    assert_eq!(avr.read_data(TCNT1 + 1), 0x56);
+}
+
+/// DS 15.11.3: "The FOC1A/FOC1B bits are always read as zero."
+#[test]
+#[ignore = "F38: known deviation, task L"]
+fn foc1a_reads_as_zero() {
+    let mut avr = chip();
+    avr.write_data(TCCR1C, 0x80);
+    assert_eq!(avr.read_data(TCCR1C), 0);
+}
+
+const EIFR: u16 = 0x3c;
+const EIMSK: u16 = 0x3d;
+const EICRA: u16 = 0x69;
+
+/// DS 12.2.3: "When an edge or logic change on the INT0 pin triggers an interrupt request, INTF0 becomes set
+/// (one). If the I-bit in SREG and the INT0 bit in EIMSK are set (one), the MCU will jump": the flag does not
+/// wait for the enable bit. So a program can poll it, and an edge from before `attachInterrupt` counts.
+#[test]
+#[ignore = "F39: known deviation, task L"]
+fn an_edge_sets_intf0_while_int0_is_off() {
+    let mut avr = chip();
+    avr.write_data(EICRA, 3); // rising edge
+    avr.set_pin(PORT_D, 2, true);
+    assert_eq!(data(&avr, EIFR) & 1, 1);
+}
+
+/// DS table 12-2: ISC01:0 = 2 asks for an interrupt at the falling edge only. Here the request of the low
+/// level stays in the queue and is served for ever, even after the pin has gone high.
+#[test]
+#[ignore = "F40: known deviation, task L"]
+fn a_low_level_asks_no_longer_once_an_edge_is_chosen() {
+    let mut avr = chip();
+    avr.write_data(EICRA, 0); // low level, and the pin is low
+    avr.write_data(EIMSK, 1);
+    avr.write_data(EICRA, 2); // falling edge
+    avr.set_pin(PORT_D, 2, true);
+    assert_eq!(data(&avr, EIFR) & 1, 0);
+    let mut times = 0;
+    for _ in 0..10 {
+        avr.cpu.data[SREG] = GLOBAL_INTERRUPTS;
+        run(&mut avr, 10);
+        times += u8::from(interrupted(&avr));
+    }
+    assert!(times < 2, "served {times} times");
+}
+
+/// DS 12.2.3, INTF0: "This flag is always cleared when INT0 is configured as a level interrupt."
+#[test]
+#[ignore = "F41: known deviation, task L"]
+fn intf0_reads_as_zero_for_a_low_level() {
+    let mut avr = chip();
+    avr.set_pin(PORT_D, 2, true);
+    avr.write_data(EICRA, 0);
+    avr.write_data(EIMSK, 1);
+    avr.set_pin(PORT_D, 2, false);
+    assert_eq!(data(&avr, EIFR) & 1, 0);
+}
+
+/// DS 13.2.4: "When reading back a software assigned pin value, a nop instruction must be inserted", figure
+/// 13-4: an IN right after the OUT reads the level from before.
+#[test]
+#[ignore = "F42: known deviation, task L"]
+fn pind_shows_a_new_level_one_cycle_late() {
+    let program = [
+        0xef0f, // ldi r16, 0xff
+        0xb90a, // out DDRD, r16
+        0xb90b, // out PORTD, r16
+        0xb119, // in r17, PIND
+        0xb129, // in r18, PIND
+    ];
+    let mut avr = Avr::atmega328p(&program, HZ);
+    for _ in 0..program.len() {
+        avr.instruction();
+        avr.tick();
+    }
+    assert_eq!(avr.cpu.data[18], 0xff);
+    assert_eq!(avr.cpu.data[17], 0);
+}
+
+/// DS 13.4.1, PUD: "When this bit is written to one, the pull-ups in the I/O ports are disabled even if the
+/// `DDxn` and `PORTxn` registers are configured to enable the pull-ups".
+#[test]
+#[ignore = "F43: known deviation, task L"]
+fn pud_switches_all_pull_ups_off() {
+    let mut avr = chip();
+    avr.write_data(PORTD, 0x04);
+    avr.write_data(0x55, 0x10); // MCUCR
+    assert_eq!(avr.pin_state(PORT_D, 2), Some(PinState::Input));
+}
+
+/// DS 23.9.5, DIDR0: "The corresponding PIN register bit will always read as zero when this bit is set."
+#[test]
+#[ignore = "F44: known deviation, task L"]
+fn didr0_switches_a_digital_input_off() {
+    let mut avr = chip();
+    avr.set_pin(1, 0, true); // PC0
+    avr.write_data(0x7e, 1);
+    assert_eq!(avr.read_data(0x26) & 1, 0);
+}
