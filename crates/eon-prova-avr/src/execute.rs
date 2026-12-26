@@ -7,6 +7,7 @@
 
 use crate::cpu::{EIND, RAMPZ, SREG, X, Y, Z};
 use crate::decode::{is_two_words, Op};
+use crate::output::Signal;
 use crate::Avr;
 
 const C: u8 = 0x01;
@@ -434,7 +435,8 @@ impl Avr {
                     watchdog.restart(&self.cpu, &self.clock);
                 }
             }
-            Op::Nop | Op::Sleep | Op::Spm | Op::Unknown => {}
+            Op::Nop | Op::Sleep | Op::Spm => {}
+            Op::Unknown => self.undefined_instruction(),
             Op::Or => self.logic(a, self.reg(a) | self.reg16(b)),
             Op::Ori => self.logic(a, self.reg(a) | i32::from(b)),
             Op::Out => {
@@ -546,6 +548,18 @@ impl Avr {
         }
         self.cpu.advance_pc();
         self.cpu.cycles += 1;
+    }
+
+    /// Like NOP, as in avr8js, but the first one is told. BREAK is an instruction of the chip that does
+    /// nothing without a debugger, so it is not one.
+    #[cold]
+    fn undefined_instruction(&mut self) {
+        const BREAK: u16 = 0x9598;
+        let word = self.cpu.flash_word(self.cpu.pc);
+        if word != BREAK && !std::mem::replace(&mut self.cpu.bad_opcode_told, true) {
+            let address = self.cpu.pc * 2;
+            self.cpu.emit(Signal::BadOpcode { address, word });
+        }
     }
 
     #[inline]

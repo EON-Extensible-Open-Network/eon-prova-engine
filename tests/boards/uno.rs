@@ -14,11 +14,11 @@ use eon_prova_engine::{
 const BIT: u64 = 9_000_000; // 144 cycles, in picoseconds
 const CYCLE: u64 = 62_500;
 
-fn uno(source: &str) -> Simulation {
+pub fn uno(source: &str) -> Simulation {
     load(&unos(&[("uno", source)], &[]), &Options::default())
 }
 
-fn press(simulation: &mut Simulation, value: f64) -> SimTime {
+pub fn press(simulation: &mut Simulation, value: f64) -> SimTime {
     let button = simulation.control("uno", "reset").unwrap();
     simulation
         .input(button, ControlValue::Number(value))

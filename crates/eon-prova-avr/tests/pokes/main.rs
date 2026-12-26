@@ -288,7 +288,8 @@ fn hear(avr: &mut Avr, said: &mut Said) {
                 mix(&[11, kind]);
             }
             Signal::WatchdogReset => mix(&[12]),
-            Signal::ClockPrescaler(_) | Signal::Host(_) => {}
+            // BadOpcode is new and not in the recorded hashes.
+            Signal::BadOpcode { .. } | Signal::ClockPrescaler(_) | Signal::Host(_) => {}
         }
     }
 }

@@ -110,6 +110,8 @@ pub struct Cpu {
     pub(crate) boundary: u64,
     /// The flags of the timers may have changed without them: they have to look again at the next tick.
     pub(crate) timers_stale: bool,
+    /// [`Signal::BadOpcode`] has been put out.
+    pub(crate) bad_opcode_told: bool,
     outputs: Vec<Output>,
 }
 
@@ -132,6 +134,7 @@ impl Cpu {
             wake: u64::MAX,
             boundary: 0,
             timers_stale: false,
+            bad_opcode_told: false,
             outputs: Vec::new(),
         };
         cpu.write_flash(0, flash);

@@ -31,6 +31,9 @@ pub enum Signal {
     AdcStarted(AdcInput),
     /// The clock is divided by another number.
     ClockPrescaler(u16),
+    /// The first word executed that is no instruction of the chip, at this byte address of the flash.
+    /// Only once for a chip, also after [`crate::Avr::reset`] and a reset by the watchdog.
+    BadOpcode { address: u32, word: u16 },
     /// The watchdog resets the chip.
     WatchdogReset,
     /// A port drives something else: another level, or another direction. Bits of inputs are the PORT

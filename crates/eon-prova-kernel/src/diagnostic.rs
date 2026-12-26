@@ -27,6 +27,15 @@ impl Diagnostic {
     pub const FLOATING_INPUT: &'static str = "FloatingInput";
     /// The supply or the ground pin has no voltage, so nothing in the part works.
     pub const NOT_POWERED: &'static str = "NotPowered";
+    /// The program uses the analog converter, which is not simulated yet: it reads 0 V.
+    pub const ADC_NOT_SIMULATED: &'static str = "AdcNotSimulated";
+    /// The program uses SPI, which is not on the pins yet.
+    pub const SPI_NOT_SIMULATED: &'static str = "SpiNotSimulated";
+    /// The program uses the two-wire bus, which is not on the pins yet.
+    pub const TWI_NOT_SIMULATED: &'static str = "TwiNotSimulated";
+    /// The program has executed a word that is no instruction of the chip.
+    /// Values: the flash address in bytes, and the word.
+    pub const BAD_OPCODE: &'static str = "BadOpcode";
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]

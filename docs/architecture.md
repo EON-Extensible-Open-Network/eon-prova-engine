@@ -757,7 +757,9 @@ has the Turkish and English text. It is raised once per cause.
 | `OutputConflict` | error | two outputs against each other |
 | `FloatingInput`, `FastOscillation`, `ReversedPart` | warning | §2.1; §1.2; LED or polarised capacitor in reverse |
 | `NotPowered`, `GroundsNotWired` | warning | a chip without supply; two boards without a common wire |
-| `StackIntoRegisters`, `WildStore`, `BadOpcode` | warning | runaway firmware: SP below RAM, a store past RAM, an undefined instruction |
+| `StackIntoRegisters`, `WildStore` | warning | runaway firmware: SP below RAM, a store past RAM |
+| `BadOpcode` | warning | the first undefined instruction (BREAK is one of the chip's); values: flash address in bytes, word |
+| `AdcNotSimulated`, `SpiNotSimulated`, `TwiNotSimulated` | warning | the first use of a unit that is not simulated yet; pins: the channel's, if it is a pin; the four of SPI; SDA and SCL |
 
 Nothing burns in v0: models keep their equations beyond their range and the diagnostic says they are beyond it.
 

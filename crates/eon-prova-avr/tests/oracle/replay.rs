@@ -183,7 +183,11 @@ impl<'a> Replay<'a> {
                     AdcInput::Temperature => [12, 3, 0, 0],
                 },
                 Signal::WatchdogReset => [17, 0, 0, 0],
-                Signal::SerialConfig { .. } | Signal::ClockPrescaler(_) | Signal::Host(_) => {
+                // BadOpcode is not in the record: avr8js says nothing about such a word.
+                Signal::BadOpcode { .. }
+                | Signal::SerialConfig { .. }
+                | Signal::ClockPrescaler(_)
+                | Signal::Host(_) => {
                     continue;
                 }
             };

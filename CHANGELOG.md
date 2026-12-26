@@ -27,3 +27,5 @@ file into `tools/check.sh` and `clippy.toml`, and cover every crate;
 - `eon-prova-engine` itself: a circuit of boards with their programs becomes a simulation.
   The first board is the Arduino Uno R3 with its serial monitor, reset button and the LED
   beside pin 13. Serial bytes go over the pins bit by bit, in both directions.
+- Diagnostics for a first use of the ADC, SPI or the two-wire bus, which are not simulated yet, and for an
+  undefined instruction (`BadOpcode`).

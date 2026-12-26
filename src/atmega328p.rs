@@ -9,9 +9,10 @@
 //! would come up to four cycles late, and one that is received would be looked at too late.
 
 use crate::uart::{Format, Frame, Heard, Parity, Receiver, Sender};
-use eon_prova_avr::{Arrived, Avr, Output, Signal};
+use eon_prova_avr::{AdcInput, Arrived, Avr, Output, Signal};
 use eon_prova_kernel::{
-    Core, CoreOutput, Drive, Level, Of, PinIx, PinRole, PinSpec, Sense, Stop, Work,
+    Core, CoreOutput, Diagnostic, Drive, Level, Of, PinIx, PinRole, PinSpec, Sense, Severity, Stop,
+    Work,
 };
 use eon_prova_time::{Clock, Freq, SimTime, Span};
 
@@ -35,6 +36,17 @@ const RESET_PULL_UP: f64 = 1.0 / 45_000.0;
 
 /// The least supply the chip works with.
 const LEAST_VOLTS: f64 = 1.8;
+
+/// What has been said once in this simulation: a bit of [`Atmega328p::told`] each.
+const TOLD_ADC: u8 = 1;
+const TOLD_SPI: u8 = 2;
+const TOLD_TWI: u8 = 4;
+const TOLD_OPCODE: u8 = 8;
+
+/// SS, MOSI, MISO and SCK; SDA and SCL; and the first pin of port C, as numbers in [`Core::pins`].
+const SPI_PINS: [u16; 4] = [2, 3, 4, 5];
+const TWI_PINS: [u16; 2] = [12, 13];
+const ADC0: u16 = 8;
 
 const FLASH_WORDS: usize = 0x4000;
 pub(crate) const FLASH_BYTES: usize = 2 * FLASH_WORDS;
@@ -262,6 +274,8 @@ pub(crate) struct Atmega328p {
     serial: Serial,
     /// The length of a bit, as it was announced last.
     announced: Option<Span>,
+    /// Kept through a reset: see [`TOLD_ADC`].
+    told: u8,
     outputs: Vec<Output>,
 }
 
@@ -286,6 +300,7 @@ impl Atmega328p {
             does: [Does::Nothing; IO],
             serial: Serial::default(),
             announced: None,
+            told: 0,
             outputs: Vec::new(),
         }
     }
@@ -369,16 +384,60 @@ impl Atmega328p {
                     self.announce(at, out);
                 }
                 // The converter, the two-wire bus and SPI are not on the pins yet. The emulator goes on
-                // without an answer: 0 V, nobody there, zeros.
-                Signal::AdcStarted(_)
-                | Signal::Twi { .. }
-                | Signal::SpiStarted { .. }
-                | Signal::SerialReceived { .. }
-                | Signal::WatchdogReset
-                | Signal::Host(_) => {}
+                // without an answer: 0 V, nobody there, zeros. A person is told once.
+                Signal::AdcStarted(input) => {
+                    let pins = match input {
+                        AdcInput::SingleEnded(channel @ 0..=5) => vec![ADC0 + u16::from(channel)],
+                        _ => Vec::new(),
+                    };
+                    self.tell(
+                        TOLD_ADC,
+                        at,
+                        Diagnostic::ADC_NOT_SIMULATED,
+                        pins,
+                        vec![],
+                        out,
+                    );
+                }
+                Signal::SpiStarted { .. } => {
+                    let code = Diagnostic::SPI_NOT_SIMULATED;
+                    self.tell(TOLD_SPI, at, code, SPI_PINS.into(), vec![], out);
+                }
+                Signal::Twi { .. } => {
+                    let code = Diagnostic::TWI_NOT_SIMULATED;
+                    self.tell(TOLD_TWI, at, code, TWI_PINS.into(), vec![], out);
+                }
+                Signal::BadOpcode { address, word } => {
+                    let values = vec![f64::from(address), f64::from(word)];
+                    let code = Diagnostic::BAD_OPCODE;
+                    self.tell(TOLD_OPCODE, at, code, vec![], values, out);
+                }
+                Signal::SerialReceived { .. } | Signal::WatchdogReset | Signal::Host(_) => {}
             }
         }
         self.outputs = outputs;
+    }
+
+    /// A warning, unless this one of the [`TOLD_ADC`] bits has been told.
+    fn tell(
+        &mut self,
+        which: u8,
+        at: SimTime,
+        code: &'static str,
+        pins: Vec<u16>,
+        values: Vec<f64>,
+        out: &mut Vec<CoreOutput>,
+    ) {
+        if self.told & which == 0 {
+            self.told |= which;
+            let what = Diagnostic {
+                code,
+                severity: Severity::Warning,
+                pins,
+                values,
+            };
+            out.push(CoreOutput::Note { at, what });
+        }
     }
 
     fn format(&self) -> Format {

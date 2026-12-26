@@ -391,7 +391,9 @@ fn a_host_can_change_flags_in_the_data() {
     };
     let ways: [fn(&mut Avr, u64); 3] = [by_run, by_hand, by_reading];
     for (way, go_on) in ways.into_iter().enumerate() {
-        let mut avr = Avr::atmega328p(&[0; 0x40], HZ);
+        // NOPs all through: the erased words behind a shorter program are no instructions, and telling
+        // that would stop `run` for the output.
+        let mut avr = Avr::atmega328p(&vec![0; 0x4000], HZ);
         avr.write_data(0x45, 1); // a step in every cycle, so an overflow every 256
         avr.run(400);
         assert_eq!(avr.cpu.data[0x35] & 1, 1);
