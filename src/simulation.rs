@@ -206,6 +206,11 @@ impl Simulation {
         self.kernel.id_of(part)
     }
 
+    /// How many groups of parts there are that cannot influence each other.
+    pub fn groups(&self) -> usize {
+        self.kernel.groups()
+    }
+
     /// A second simulation in the same state; `None` if a chip cannot be copied.
     pub fn try_clone(&self) -> Option<Simulation> {
         Some(Simulation {

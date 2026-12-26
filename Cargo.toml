@@ -37,6 +37,13 @@ cast_possible_truncation = "allow"
 cast_precision_loss = "allow"
 cast_sign_loss = "allow"
 
+# Tests simulate whole boards for a long time. These two do nearly all of the work, and are fast in
+# `cargo test` as well; the checks for overflow and the debug assertions stay.
+[profile.dev.package.eon-prova-avr]
+opt-level = 2
+[profile.dev.package.eon-prova-kernel]
+opt-level = 2
+
 [package]
 name = "eon-prova-engine"
 description = "The EON Prova simulation engine. A library, no GUI dependency."
