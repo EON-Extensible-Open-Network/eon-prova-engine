@@ -12,6 +12,7 @@
 mod arrows;
 mod faults;
 mod hostile;
+mod islands;
 mod load;
 mod naive;
 mod ring;

@@ -6,12 +6,13 @@
 use crate::naive::{simulate, Circuit};
 use crate::toys::{self, Random};
 use eon_prova_kernel::{
-    BaudLink, Behaviour, Causes, ControlValue, Core, CoreFault, CoreOutput, Ctx, Delay, Diagnostic,
-    Drive, FrameMark, Kernel, Level, Limits, LoadError, Netlist, Of, Options, PartIx, PartSpec,
-    PinIx, PinRef, PinRole, PinSpec, RunStatus, Sense, Severity, Source, Stop, TraceMode,
-    ViewWriter, Work,
+    BaudLink, Behaviour, Causes, Conductor, ControlValue, Core, CoreFault, CoreOutput, Ctx, Delay,
+    Diagnostic, Drive, ElementSpec, FrameMark, Junction, Kernel, Level, Limits, LoadError, NetIx,
+    Netlist, Of, Options, PartIx, PartSpec, PinIx, PinRef, PinRole, PinSpec, RunStatus, Sense,
+    Severity, Source, Stop, TraceMode, ViewWriter, Work,
 };
 use eon_prova_time::{SimTime, Span};
+use std::collections::BTreeMap;
 
 fn keep() -> Options {
     Options {
@@ -241,13 +242,54 @@ fn wild_pins(random: &mut Random) -> Vec<PinSpec> {
         .collect()
 }
 
-fn wild_netlist(random: &mut Random) -> Netlist {
+fn wild_elements(random: &mut Random, pins: usize) -> Vec<ElementSpec> {
+    let ohms = [0.0, 1e-3, 1.0, 220.0, 1e6, 1e12];
+    let volts = [0.0, 1.5, 9.0, -5.0, 1e6];
+    let most = if random.one_in(100) { 90 } else { 4 };
+    let number = |random: &mut Random, from: &[f64]| {
+        if random.one_in(300) {
+            wild_number(random)
+        } else {
+            from[random.below(from.len())]
+        }
+    };
+    let mut elements = Vec::new();
+    while pins > 0 && elements.len() < most && !random.one_in(4) {
+        let beyond = usize::from(random.one_in(300));
+        elements.push(ElementSpec {
+            a: random.below(pins + beyond) as u16,
+            b: random.below(pins) as u16,
+            what: match random.below(4) {
+                0 => Conductor::Resistor(number(random, &ohms)),
+                1 => Conductor::Switch {
+                    ohms: number(random, &ohms),
+                    closed: random.one_in(2),
+                },
+                2 => Conductor::Source {
+                    volts: number(random, &volts),
+                    ohms: number(random, &ohms),
+                },
+                _ => Conductor::Junction(Junction {
+                    saturation: number(random, &[1e-40, 1e-20, 1e-14, 1e-3]),
+                    emission: number(random, &[0.5, 1.0, 2.0, 10.0]),
+                    ohms: number(random, &ohms[1..]),
+                    breakdown: [None, Some(5.1), Some(1e4)][random.below(3)],
+                }),
+            },
+            most_amps: [None, Some(0.0), Some(0.02)][random.below(3)],
+        });
+    }
+    elements
+}
+
+fn wild_netlist(random: &mut Random, elements: bool) -> Netlist {
     let mut netlist = Netlist::default();
     let mut names = Vec::new();
     for i in 0..random.below(9) {
         let id = wild_name(random, &format!("part{i}"));
         let pins = wild_pins(random);
         names.extend(pins.iter().map(|p| PinRef::new(&id, &p.name)));
+        let number = pins.len();
         let mut joins = Vec::new();
         while !pins.is_empty() && random.one_in(3) {
             let beyond = usize::from(random.one_in(200));
@@ -274,7 +316,11 @@ fn wild_netlist(random: &mut Random) -> Netlist {
                     .controls(controls)
             }
         };
-        netlist.parts.push(part);
+        netlist.parts.push(if elements {
+            part.elements(wild_elements(random, number)).most_amps(0.04)
+        } else {
+            part
+        });
     }
     if !names.is_empty() {
         for _ in 0..random.below(12) {
@@ -302,7 +348,35 @@ fn wild_netlist(random: &mut Random) -> Netlist {
 /// How often it was refused, and how often a call has reached its end, was cut, or has failed.
 type Ways = [u32; 4];
 
-fn wild_run(seed: u64, ways: &mut Ways) {
+/// Whatever happens, every number that can be read is finite, and what flows into a net flows out again.
+fn check_readings(kernel: &Kernel, seed: u64) {
+    let mut nets: BTreeMap<NetIx, (Option<f64>, f64)> = BTreeMap::new();
+    for part in (0..9).map(PartIx) {
+        for pin in 0..90 {
+            let Some(net) = kernel.net(part, pin) else {
+                break;
+            };
+            assert!(kernel.net_volts(net).volts.is_finite(), "seed {seed}");
+            let amps = kernel.pin_amps(part, pin);
+            assert!(amps.is_none_or(f64::is_finite), "seed {seed}: {amps:?}");
+            let sum = nets.entry(net).or_insert((Some(0.0), 0.0));
+            sum.0 = sum.0.zip(amps).map(|(a, b)| a + b);
+            sum.1 += amps.map_or(0.0, f64::abs);
+        }
+        for e in (0..90).map_while(|e| kernel.element(part, e)) {
+            assert!(e.amps.is_finite() && e.amp_seconds.is_finite());
+        }
+    }
+    for (sum, size) in nets.values().filter_map(|n| Some((n.0?, n.1))) {
+        // The solver promises 1 pA and a millionth of the largest term, and leaks 1 pA per volt.
+        assert!(
+            sum.abs() <= 1e-5 + 1e-4 * size,
+            "seed {seed}: {sum} of {size}"
+        );
+    }
+}
+
+fn wild_run(seed: u64, elements: bool, ways: &mut Ways) {
     let random = &mut Random(seed);
     let options = Options {
         limits: Limits {
@@ -317,7 +391,7 @@ fn wild_run(seed: u64, ways: &mut Ways) {
         trace: [TraceMode::Off, TraceMode::Hash, TraceMode::Keep][random.below(3)],
         one_group: random.one_in(4),
     };
-    let mut kernel = match Kernel::new(wild_netlist(random), &options) {
+    let mut kernel = match Kernel::new(wild_netlist(random, elements), &options) {
         Ok(kernel) => kernel,
         Err(error) => {
             // Its text names the place, whatever that is.
@@ -371,6 +445,7 @@ fn wild_run(seed: u64, ways: &mut Ways) {
             _ => {}
         }
         assert!(kernel.trace().len() <= 7);
+        check_readings(&kernel, seed);
     }
 }
 
@@ -378,10 +453,19 @@ fn wild_run(seed: u64, ways: &mut Ways) {
 fn wild_runs(quarter: u64) {
     let mut ways = Ways::default();
     for seed in quarter * 30_000..(quarter + 1) * 30_000 {
-        wild_run(seed, &mut ways);
+        wild_run(seed, false, &mut ways);
     }
     // None of the ways is rare, or this would test less than it says.
     assert!(ways.iter().all(|&n| n > 1_500), "{ways:?}");
+}
+
+#[test]
+fn hostile_circuits_with_elements() {
+    let mut ways = Ways::default();
+    for seed in 0..10_000 {
+        wild_run(seed, true, &mut ways);
+    }
+    assert!(ways.iter().all(|&n| n > 100), "{ways:?}");
 }
 
 #[test]

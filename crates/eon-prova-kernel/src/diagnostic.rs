@@ -27,6 +27,13 @@ impl Diagnostic {
     pub const FLOATING_INPUT: &'static str = "FloatingInput";
     /// The supply or the ground pin has no voltage, so nothing in the part works.
     pub const NOT_POWERED: &'static str = "NotPowered";
+    /// More current flows through an element than it stands, as the mean between two view closings: an LED
+    /// without a resistor. Values: that mean and the most it stands, in amperes. Looked for until it is
+    /// found once.
+    pub const LED_OVER_CURRENT: &'static str = "LedOverCurrent";
+    /// A pin drives more current than it stands ([`crate::PartSpec::most_amps`]). Values: both, in amperes.
+    /// Looked for in islands only, whenever one is solved.
+    pub const PIN_OVER_CURRENT: &'static str = "PinOverCurrent";
     /// The program uses the analog converter, which is not simulated yet: it reads 0 V.
     pub const ADC_NOT_SIMULATED: &'static str = "AdcNotSimulated";
     /// The program uses SPI, which is not on the pins yet.
@@ -62,6 +69,26 @@ pub enum Fault {
     Core(PartIx, &'static str),
     /// The chip has broken a rule of [`crate::Core`]: an error in the program, not in the circuit.
     Contract(PartIx, Contract),
+    /// No solution was found for the circuit around this part, the first one in it
+    /// ([`crate::Kernel::around`] tells the others). A wrong one is never shown.
+    SolverFailed(PartIx),
+}
+
+impl Fault {
+    pub(crate) fn part(self) -> PartIx {
+        match self {
+            Fault::Core(part, _) | Fault::Contract(part, _) | Fault::SolverFailed(part) => part,
+        }
+    }
+
+    /// The one of the part that comes first.
+    pub(crate) fn min_part(self, other: Fault) -> Fault {
+        if other.part() < self.part() {
+            other
+        } else {
+            self
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

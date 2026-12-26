@@ -12,6 +12,7 @@ repository.workspace = true
 publish.workspace = true
 
 [dependencies]
+eon-prova-analog = { path = "../eon-prova-analog" }
 eon-prova-time = { path = "../eon-prova-time" }
 
 [lints]

@@ -3,7 +3,7 @@
 
 //! What the kernel asks of a part that reacts (docs/architecture.md, section 5.1).
 
-use crate::group::{Arrived, Pin};
+use crate::group::{Arrived, Pin, Wired};
 use crate::log::{Entry, What};
 use crate::queue::Queue;
 use crate::{Delay, Diagnostic, Drive, Level};
@@ -75,6 +75,8 @@ pub struct Ctx<'a> {
     pub(crate) pins: &'a mut [Pin],
     pub(crate) first_pin_slot: u32,
     pub(crate) first_timer_slot: u32,
+    pub(crate) elements: &'a mut [Wired],
+    pub(crate) first_element_slot: u32,
     pub(crate) queue: &'a mut Queue,
     pub(crate) controls: &'a [f64],
     pub(crate) arrived: &'a [Arrived],
@@ -125,6 +127,17 @@ impl Ctx<'_> {
             p.planned.push_back((at, drive));
         }
         self.queue.set(self.first_pin_slot + u32::from(pin), at);
+    }
+
+    /// After `after` the element has this value: a resistor these ohms, a switch is open at 0 and closed at
+    /// anything else, a source has these volts. A value outside the range of the solver becomes the end of
+    /// it. It replaces what is still planned for the element. A junction has no value.
+    pub fn set_element(&mut self, element: u16, value: f64, after: Delay) {
+        if let Some(e) = self.elements.get_mut(usize::from(element)) {
+            e.planned = value;
+            let slot = self.first_element_slot + u32::from(element);
+            self.queue.set(slot, self.now.after(after.span()));
+        }
     }
 
     /// Calls the part again after `after`. Each timer has one time: a new one replaces it.

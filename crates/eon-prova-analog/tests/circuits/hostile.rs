@@ -90,7 +90,7 @@ fn a_dense_circuit_is_solved_or_given_up() {
 fn extreme_values() {
     let mut random = Random(5);
     let ohms = [0.0, 1e-3, 1.0, 1e6, 1e12];
-    let volts = [0.0, 1e-6, 5.0, 1e5, -1e5];
+    let volts = [0.0, 1e-6, 5.0, 1e6, -1e6];
     let mut failed = 0;
     for _ in 0..5000 {
         let nets = 1 + random.below(6);
@@ -128,7 +128,7 @@ fn extreme_values() {
         };
         assert!(s.volts.iter().chain(&s.amps).all(|v| v.is_finite()));
     }
-    // Such as 100 kV through a junction and 1 ohm, with 10^12 ohms to hold it all: the rounding of 10^5 A
+    // Such as 1 MV through a junction and 1 ohm, with 10^12 ohms to hold it all: the rounding of 10^6 A
     // moves the net by volts. It has to be said that there is no answer, and it is.
     assert!(failed <= 6, "{failed} without an answer");
 }

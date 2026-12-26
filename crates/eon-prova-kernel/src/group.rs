@@ -5,6 +5,7 @@
 //! (docs/architecture.md, sections 1.2, 4.2 and 7).
 
 use crate::diagnostic::{Contract, Fault};
+use crate::island::{input_from, Island, Settled};
 use crate::log::{Entry, What};
 use crate::net::{solve, Branch, Rails, Thresholds};
 use crate::part::MAX_TIMERS;
@@ -13,6 +14,7 @@ use crate::{
     Behaviour, Causes, ControlValue, Core, CoreOutput, Ctx, Diagnostic, Drive, Level, PartIx,
     PinIx, Severity, Stop, ViewWriter, Work,
 };
+use eon_prova_analog::{Element, Held};
 use eon_prova_time::{SimTime, Span};
 use std::collections::{BTreeMap, VecDeque};
 use std::mem::take;
@@ -22,6 +24,8 @@ use std::ops::Range;
 /// this length: a shorter one would report a burst on an SPI clock, a longer one would come minutes late.
 const WINDOW: Span = Span::from_ms(10);
 const MOST_REACTIONS: u32 = 100_000;
+/// A weaker path than this holds a net barely, as in the solver.
+const LEAST_FIRM: f64 = 1e-10;
 
 #[derive(Clone)]
 pub(crate) struct Group {
@@ -39,7 +43,15 @@ pub(crate) struct Group {
     pub cores: Range<usize>,
     pub chips: Vec<Chip>,
     pub bauds: Vec<Baud>,
-    /// Slots: the pins; then [`MAX_TIMERS`] timers per behaviour; the inputs; the start.
+    pub islands: Vec<Island>,
+    /// The elements of the parts, one part after the other.
+    pub elements: Vec<Wired>,
+    /// Those with a maximum that they have not passed yet, and what had flowed when views closed.
+    pub metered: Vec<(u32, f64)>,
+    pub closed_at: SimTime,
+    /// An island without a solution holds the group at that time for ever.
+    pub failed: Option<(SimTime, Fault)>,
+    /// Slots: the pins; then [`MAX_TIMERS`] timers per behaviour; the inputs; the start; the elements.
     pub queue: Queue,
     pub inputs: BTreeMap<(SimTime, u32, u8), ControlValue>,
     /// Changes of pins that chips have announced and that are still to come.
@@ -59,8 +71,15 @@ pub(crate) struct Part {
     pub ix: u32,
     pub first_pin: u32,
     pub pins: u16,
+    pub first_element: u32,
+    pub elements: u16,
+    /// The most that one of its pins may drive.
+    pub most_amps: f64,
     pub rails: Rails,
     pub inside: Inside,
+    /// The first of each role, which stands for the others.
+    pub supply_pin: Option<u16>,
+    pub ground_pin: Option<u16>,
     pub controls: Vec<f64>,
     pub causes: Causes,
     /// It has reacted since the views closed.
@@ -73,6 +92,8 @@ pub(crate) struct Part {
 
 #[derive(Clone, Copy)]
 pub(crate) enum Inside {
+    /// It has elements, and nothing that acts.
+    Nothing,
     Core(u32),
     Behaviour(u32),
 }
@@ -88,6 +109,8 @@ pub(crate) struct Pin {
     /// It can drive: an `Io` pin.
     pub drives: bool,
     pub branch: Branch,
+    /// Its input of the island, if the net is in one.
+    pub place: u32,
     pub thresholds: Option<Thresholds>,
     pub level: Level,
     /// The last voltage of the net.
@@ -98,8 +121,38 @@ pub(crate) struct Pin {
     pub planned: VecDeque<(SimTime, Drive)>,
 }
 
+impl Wired {
+    /// Its number in the list of the part.
+    pub fn number_in(&self, part: &Part, all: &[Wired]) -> usize {
+        let own = &all[part.first_element as usize..][..usize::from(part.elements)];
+        let same = |e: &Wired| (e.island, e.number) == (self.island, self.number);
+        own.iter().position(same).unwrap_or(0)
+    }
+}
+
+/// An element of a part.
+#[derive(Clone)]
+pub(crate) struct Wired {
+    /// Local.
+    pub part: u32,
+    /// Numbers of pins of the part.
+    pub a: u16,
+    pub b: u16,
+    pub what: Element,
+    pub most_amps: Option<f64>,
+    pub island: u32,
+    /// The number in the circuit of the island.
+    pub number: u32,
+    /// Its input of the island; `None`: it never changes.
+    pub place: Option<u32>,
+    /// The value that comes when its slot is due.
+    pub planned: f64,
+}
+
 #[derive(Clone)]
 pub(crate) struct Net {
+    /// The island, and the number of the net in it.
+    pub island: Option<(u32, u32)>,
     pub members: Range<usize>,
     pub touched: bool,
     pub floats: bool,
@@ -134,6 +187,7 @@ pub(crate) struct Arrived {
 #[derive(Clone, Default)]
 pub(crate) struct Scratch {
     touched: Vec<u32>,
+    islands: Vec<u32>,
     woken: Vec<u32>,
     arrived: Vec<Arrived>,
     levels: Vec<(u32, PinIx, Level)>,
@@ -144,7 +198,10 @@ pub(crate) struct Scratch {
 impl Group {
     /// Everything before this instant is done and will not change any more.
     pub fn front(&self) -> SimTime {
-        self.earliest().1.min(self.queue.next())
+        match self.failed {
+            Some((at, _)) => at,
+            None => self.earliest().1.min(self.queue.next()),
+        }
     }
 
     /// The chip that acts next, when, and when the next other one does. Ties go to the first chip; the
@@ -171,7 +228,7 @@ impl Group {
         work: &mut Work,
         most_entries: usize,
     ) -> bool {
-        loop {
+        while self.failed.is_none() {
             let (chip, first, second) = self.earliest();
             let due = self.queue.next();
             let stop = due.min(target);
@@ -189,6 +246,7 @@ impl Group {
                 return true;
             }
         }
+        false
     }
 
     /// One chip acts. True if somebody wants to look at it here.
@@ -321,7 +379,11 @@ impl Group {
     }
 
     pub fn slots(&self) -> usize {
-        self.inputs_slot() as usize + 2
+        self.elements_slot() as usize + self.elements.len()
+    }
+
+    fn elements_slot(&self) -> u32 {
+        self.inputs_slot() + 2
     }
 
     /// The first instant, at time 0: every net is solved and every part is called.
@@ -344,6 +406,14 @@ impl Group {
             self.solve(t, net, work);
         }
         self.scratch.touched = touched;
+        let mut islands = take(&mut self.scratch.islands);
+        for island in islands.drain(..) {
+            self.settle(t, island, work);
+        }
+        self.scratch.islands = islands;
+        if self.failed.is_some() {
+            return;
+        }
         // react
         self.tell_chips(t, cores);
         let mut woken = take(&mut self.scratch.woken);
@@ -381,6 +451,15 @@ impl Group {
                 self.cause(part, |c| c.controls |= 1 << control);
             }
             self.plan_inputs();
+        } else if slot > inputs + 1 {
+            let element = &self.elements[(slot - inputs - 2) as usize];
+            let input = input_from(&element.what, element.planned);
+            if let (Some(place), Some(input)) = (element.place, input) {
+                let island = element.island;
+                if self.islands[island as usize].set(place, input) {
+                    self.touch_island(island);
+                }
+            }
         } else {
             self.start(t);
         }
@@ -388,7 +467,12 @@ impl Group {
 
     fn start(&mut self, t: SimTime) {
         for net in 0..self.nets.len() as u32 {
-            self.touch(net);
+            if self.nets[net as usize].island.is_none() {
+                self.touch(net);
+            }
+        }
+        for island in 0..self.islands.len() as u32 {
+            self.touch_island(island);
         }
         for pin in 0..self.pins.len() {
             if self.pins[pin].net.is_none() {
@@ -416,8 +500,169 @@ impl Group {
         let branch = part.rails.branch(drive);
         if branch != pin.branch {
             pin.branch = branch;
-            if let Some(net) = pin.net {
+            let (net, place) = (pin.net, pin.place);
+            let Some(net) = net else { return };
+            if let Some((island, _)) = self.nets[net as usize].island {
+                let input = [branch.volts.to_bits(), branch.siemens.to_bits()];
+                self.islands[island as usize].set(place, input);
+                self.touch_island(island);
+            } else {
                 self.touch(net);
+            }
+        }
+    }
+
+    fn touch_island(&mut self, island: u32) {
+        let touched = &mut self.islands[island as usize].touched;
+        if !*touched {
+            *touched = true;
+            self.scratch.islands.push(island);
+        }
+    }
+
+    fn settle(&mut self, t: SimTime, number: u32, work: &mut Work) {
+        let island = &mut self.islands[number as usize];
+        let settled = match island.settle(t, work) {
+            Ok(Settled::Same) => return,
+            Ok(settled) => settled,
+            Err(_) => {
+                let first = self.parts_of(number).first().copied();
+                let fault = Fault::SolverFailed(PartIx(first.unwrap_or(0)));
+                // Of several at one instant the one that does not depend on the order.
+                let first = self.failed.map_or(fault, |(_, f)| f.min_part(fault));
+                self.failed = Some((t, first));
+                return;
+            }
+        };
+        for n in 0..self.islands[number as usize].nets.len() {
+            let island = &self.islands[number as usize];
+            let net = &mut self.nets[island.nets[n] as usize];
+            let (volts, held) = island.net(n);
+            // A net that floats keeps its levels: the charge on the gates is still there.
+            net.floats = held == Held::Not;
+            if !net.floats {
+                for member in net.members.clone() {
+                    self.sense(t, self.members[member] as usize, volts);
+                }
+            }
+        }
+        if settled == Settled::Solved {
+            self.check_drives(t, number);
+        }
+    }
+
+    fn check_drives(&mut self, t: SimTime, number: u32) {
+        let island = &self.islands[number as usize];
+        for (place, &pin) in island.drives.iter().enumerate() {
+            let pin = &self.pins[pin as usize];
+            let part = &self.parts[pin.part as usize];
+            let amps = island.amps(place as u32).abs();
+            if amps > part.most_amps {
+                self.log.push(Entry {
+                    at: t,
+                    part: part.ix,
+                    what: What::Diagnostic(Diagnostic {
+                        code: Diagnostic::PIN_OVER_CURRENT,
+                        severity: Severity::Error,
+                        pins: vec![pin.number],
+                        values: vec![amps, part.most_amps],
+                    }),
+                });
+            }
+        }
+    }
+
+    /// The parts that have a pin or an element in an island, by their numbers in the circuit and in that
+    /// order.
+    pub fn parts_of(&self, island: u32) -> Vec<u32> {
+        let drives = &self.islands[island as usize].drives;
+        let drives = drives.iter().map(|&p| self.pins[p as usize].part);
+        let elements = self.elements.iter().filter(|e| e.island == island);
+        let mut parts: Vec<u32> = drives.chain(elements.map(|e| e.part)).collect();
+        parts.sort_unstable();
+        parts.dedup();
+        let ix = |p: &u32| self.parts[*p as usize].ix;
+        parts.iter().map(ix).collect()
+    }
+
+    /// Voltage of a net and what gives it.
+    pub fn net_volts(&self, net: u32) -> (f64, Held) {
+        let net = &self.nets[net as usize];
+        if let Some((island, n)) = net.island {
+            return self.islands[island as usize].net(n as usize);
+        }
+        let pins = self.members[net.members.clone()].iter();
+        let pins = pins.map(|&p| &self.pins[p as usize]);
+        let best = pins.clone().map(|p| p.branch.siemens).fold(0.0, f64::max);
+        let volts = pins.clone().next().map_or(0.0, |p| p.seen);
+        let held = if net.floats || best <= 0.0 {
+            Held::Not
+        } else if best < LEAST_FIRM {
+            Held::Barely
+        } else {
+            Held::Firmly
+        };
+        (volts, held)
+    }
+
+    /// Amperes from a pin of a part into its net, or into the wire if the voltage of the net is fixed.
+    pub fn pin_amps(&self, part: u32, number: u16) -> f64 {
+        let of = &self.parts[part as usize];
+        let first = of.first_pin as usize;
+        let slot = first + usize::from(number);
+        let mut amps = self.drive_amps(slot);
+        let elements = of.first_element as usize..;
+        for e in &self.elements[elements][..usize::from(of.elements)] {
+            let through = self.islands[e.island as usize].amps(e.number);
+            if e.a == number {
+                amps -= through;
+            }
+            if e.b == number {
+                amps += through;
+            }
+        }
+        // What the drives of the part give comes from its supply pins.
+        let high = |p: &Pin| p.branch.volts > of.rails.ground;
+        let supplies = (of.supply_pin == Some(number)).then_some(true);
+        if let Some(side) = supplies.or((of.ground_pin == Some(number)).then_some(false)) {
+            for slot in first..first + usize::from(of.pins) {
+                if high(&self.pins[slot]) == side || of.supply_pin.is_none() {
+                    amps -= self.drive_amps(slot);
+                }
+            }
+        }
+        amps
+    }
+
+    fn drive_amps(&self, slot: usize) -> f64 {
+        let pin = &self.pins[slot];
+        let net = pin.net.map(|n| &self.nets[n as usize]);
+        match net.map(|n| (n.island, n.floats)) {
+            _ if !pin.drives => 0.0,
+            Some((Some((island, _)), _)) => -self.islands[island as usize].amps(pin.place),
+            Some((None, true)) => 0.0,
+            _ => {
+                let amps = |p: &Pin| p.branch.siemens * (p.branch.volts - p.seen);
+                let Some(net) = net else { return amps(pin) };
+                // The voltage of the net is rounded, which is much to a strong drive: it gives what the
+                // others take.
+                let all = &self.members[net.members.clone()];
+                let of = |slot: u32| &self.pins[slot as usize];
+                let stronger = |a: u32, &b: &u32| {
+                    let more = of(b).branch.siemens > of(a).branch.siemens;
+                    if more {
+                        b
+                    } else {
+                        a
+                    }
+                };
+                let strongest = all.iter().fold(all[0], stronger);
+                if strongest as usize == slot {
+                    let others = all.iter().filter(|&&s| s != strongest);
+                    0.0 - others.map(|&s| amps(of(s))).sum::<f64>()
+                } else {
+                    amps(pin)
+                }
             }
         }
     }
@@ -468,6 +713,7 @@ impl Group {
         match self.parts[part as usize].inside {
             Inside::Core(chip) => self.scratch.levels.push((chip, PinIx(number), level)),
             Inside::Behaviour(_) => self.cause(part, |c| c.pins |= 1 << number),
+            Inside::Nothing => {}
         }
     }
 
@@ -503,6 +749,7 @@ impl Group {
 
     fn react(&mut self, t: SimTime, part: u32) {
         let first_timer_slot = self.timers();
+        let first_element_slot = self.elements_slot();
         let part = &mut self.parts[part as usize];
         let causes = take(&mut part.causes);
         let Inside::Behaviour(behaviour) = part.inside else {
@@ -511,12 +758,15 @@ impl Group {
         part.changed = true;
         part.count_reaction(t, &causes, &mut self.log);
         let pins = part.first_pin as usize..part.first_pin as usize + usize::from(part.pins);
+        let elements = &mut self.elements[part.first_element as usize..];
         let mut ctx = Ctx {
             now: t,
             part: part.ix,
             pins: &mut self.pins[pins],
             first_pin_slot: part.first_pin,
             first_timer_slot: first_timer_slot + behaviour * MAX_TIMERS as u32,
+            elements: &mut elements[..usize::from(part.elements)],
+            first_element_slot: first_element_slot + part.first_element,
             queue: &mut self.queue,
             controls: &part.controls,
             arrived: &self.scratch.arrived,
@@ -525,8 +775,54 @@ impl Group {
         self.behaviours[behaviour as usize].react(&causes, &mut ctx);
     }
 
+    /// What [`Group::close`] looks at, for [`Work`].
+    pub fn closing_work(&self) -> u64 {
+        let states = |&(e, _): &(u32, f64)| {
+            let island = self.elements[e as usize].island;
+            1 + self.islands[island as usize].states()
+        };
+        let metered: usize = self.metered.iter().map(states).sum();
+        (1 + self.floating.len() + metered) as u64
+    }
+
+    /// The mean current since the last closing of the elements that have a maximum.
+    fn measure(&mut self, t: SimTime) {
+        let ps = t.since(self.closed_at).ps() as f64;
+        self.closed_at = t;
+        let Group {
+            metered,
+            elements,
+            islands,
+            parts,
+            log,
+            ..
+        } = self;
+        metered.retain_mut(|(number, last)| {
+            let element = &elements[*number as usize];
+            let flowed = islands[element.island as usize].flowed(element.number, t);
+            let mean = ((flowed - *last) / ps).abs();
+            *last = flowed;
+            let most = element.most_amps.unwrap_or(f64::INFINITY);
+            let over = mean > most;
+            if over {
+                log.push(Entry {
+                    at: t,
+                    part: parts[element.part as usize].ix,
+                    what: What::Diagnostic(Diagnostic {
+                        code: Diagnostic::LED_OVER_CURRENT,
+                        severity: Severity::Warning,
+                        pins: vec![element.a, element.b],
+                        values: vec![mean, most],
+                    }),
+                });
+            }
+            !over
+        });
+    }
+
     /// The views of all parts that have reacted since the last time, and the nets that float now.
     pub fn close(&mut self, t: SimTime, mut show: impl FnMut(u32, u8, crate::ViewValue)) {
+        self.measure(t);
         let mut out = Vec::new();
         for part in &mut self.parts {
             if let (true, Inside::Behaviour(b)) = (take(&mut part.changed), part.inside) {

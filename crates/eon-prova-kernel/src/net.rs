@@ -96,7 +96,8 @@ impl std::ops::Not for Level {
 
 /// Between them nothing overflows, however many pins a net has.
 const MAX_SIEMENS: f64 = 1e9;
-pub(crate) const MAX_VOLTS: f64 = 1e6;
+/// The range that islands are tested for, so that a net keeps its voltage when a resistor joins it.
+pub(crate) const MAX_VOLTS: f64 = eon_prova_analog::MOST_VOLTS;
 /// A path of more than 10^15 ohms is none: it would be insulation, not a part.
 const MIN_SIEMENS: f64 = 1e-15;
 
@@ -127,7 +128,7 @@ impl Rails {
                 None => return Branch::default(),
             },
             Source::Volts(v) if v.is_nan() => return Branch::default(),
-            Source::Volts(v) => self.ground + v.clamp(-MAX_VOLTS, MAX_VOLTS),
+            Source::Volts(v) => (self.ground + v).clamp(-MAX_VOLTS, MAX_VOLTS),
         };
         // Also false for NaN.
         if self.powered && drive.siemens >= MIN_SIEMENS {

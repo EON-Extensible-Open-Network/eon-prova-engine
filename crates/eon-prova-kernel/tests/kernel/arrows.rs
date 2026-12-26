@@ -5,7 +5,7 @@
 //! cargo the same about the whole workspace.
 
 #[test]
-fn the_kernel_uses_time_and_nothing_else() {
+fn the_kernel_uses_time_and_the_solver_and_nothing_else() {
     let manifest = include_str!("../../Cargo.toml");
     let dependencies: Vec<&str> = manifest
         .lines()
@@ -16,5 +16,5 @@ fn the_kernel_uses_time_and_nothing_else() {
         .map(str::trim)
         .filter(|name| !name.is_empty() && !name.starts_with('#'))
         .collect();
-    assert_eq!(dependencies, ["eon-prova-time"]);
+    assert_eq!(dependencies, ["eon-prova-analog", "eon-prova-time"]);
 }

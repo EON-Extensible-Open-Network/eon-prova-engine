@@ -10,6 +10,7 @@
 mod chip;
 mod diagnostic;
 mod group;
+mod island;
 mod kernel;
 mod load;
 mod log;
@@ -19,9 +20,11 @@ mod queue;
 
 pub use chip::{Core, CoreFault, CoreOutput, PinIx, Stop, Work};
 pub use diagnostic::{Contract, Diagnostic, Fault, Raised, Severity};
+pub use eon_prova_analog::{Held, Junction};
+pub use island::{Conductor, ElementSpec};
 pub use kernel::{
-    ControlValue, Edge, FrameMark, InputError, InputEvent, Kernel, Limits, Options, PartIx,
-    ProbeError, ProbeId, RunStatus, SerialByte,
+    ControlValue, Edge, ElementReading, FrameMark, InputError, InputEvent, Kernel, Limits, NetIx,
+    NetReading, Options, PartIx, ProbeError, ProbeId, RunStatus, SerialByte,
 };
 pub use load::{BaudLink, LoadError, Netlist, PartSpec, PinRef, PinRole, PinSpec};
 pub use log::TraceMode;

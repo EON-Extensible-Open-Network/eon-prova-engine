@@ -3,11 +3,13 @@
 
 //! From a list of parts and wires to nets and groups (docs/architecture.md, sections 2.2 and 7).
 
-use crate::group::{Baud, Chip, Group, Inside as Local, Net, Part, Pin, Scratch};
+use crate::group::{Baud, Chip, Group, Inside as Local, Net, Part, Pin, Scratch, Wired};
+use crate::island::{Conductor, ElementSpec, Island};
 use crate::net::{Branch, Rails, MAX_VOLTS};
 use crate::part::{MAX_CONTROLS, MAX_PINS};
 use crate::queue::Queue;
 use crate::{Behaviour, Causes, Core, Level, Limits, Sense};
+use eon_prova_analog::{Circuit, CircuitError, Element, Node};
 use eon_prova_time::SimTime;
 use std::collections::{BTreeMap, VecDeque};
 use std::fmt;
@@ -58,6 +60,8 @@ pub struct PartSpec {
     pins: Vec<PinSpec>,
     joins: Vec<Vec<u16>>,
     controls: Vec<f64>,
+    elements: Vec<ElementSpec>,
+    most_amps: f64,
     inside: Inside,
 }
 
@@ -76,6 +80,8 @@ impl PartSpec {
             pins,
             joins,
             controls: Vec::new(),
+            elements: Vec::new(),
+            most_amps: f64::INFINITY,
             inside: Inside::Nothing,
         }
     }
@@ -100,6 +106,26 @@ impl PartSpec {
     pub fn joined(mut self, joins: Vec<Vec<u16>>) -> PartSpec {
         self.joins = joins;
         self
+    }
+
+    /// What conducts between its pins. The elements are known by their places in this list. A behaviour can
+    /// change their values with [`crate::Ctx::set_element`]; in any other part they stay what they are.
+    #[must_use]
+    pub fn elements(mut self, elements: Vec<ElementSpec>) -> PartSpec {
+        self.elements = elements;
+        self
+    }
+
+    /// The most that one of its pins stands to drive, in amperes.
+    #[must_use]
+    pub fn most_amps(mut self, amps: f64) -> PartSpec {
+        self.most_amps = amps;
+        self
+    }
+
+    /// Nothing in it but metal.
+    fn is_metal(&self) -> bool {
+        matches!(self.inside, Inside::Nothing) && self.elements.is_empty()
     }
 
     /// What the controls of a behaviour are set to at the start.
@@ -162,8 +188,18 @@ pub enum LoadError {
     },
     /// Two supplies of different voltage on one net.
     Supplies(PinRef, PinRef),
-    /// This supply or ground pin hangs on a pin that can change its voltage. That needs the solver for
-    /// islands, and to ignore the current would be wrong.
+    /// Element `element` of the part: a number out of range, or a pin that is not there or only looks.
+    Element {
+        part: String,
+        element: usize,
+    },
+    /// This element closes a loop of sources without any resistance.
+    SourceLoop {
+        part: String,
+        element: usize,
+    },
+    /// This supply or ground pin hangs on something that can change its voltage. What the part takes from
+    /// there is not simulated yet, and to ignore it would be wrong.
     SupplyNotFixed(PinRef),
 }
 
@@ -183,6 +219,15 @@ impl fmt::Display for LoadError {
             LoadError::UnknownPart { wire, part } => write!(f, "wire {wire}: no part {part:?}"),
             LoadError::UnknownPin { wire, pin } => write!(f, "wire {wire}: no pin {pin}"),
             LoadError::BaudLink { link } => write!(f, "baud link {link}: no such chip or control"),
+            LoadError::Element { part, element } => {
+                write!(f, "{part}: element {element} is not possible")
+            }
+            LoadError::SourceLoop { part, element } => {
+                write!(
+                    f,
+                    "{part}: element {element} closes a loop of ideal sources"
+                )
+            }
             LoadError::Supplies(a, b) => write!(f, "{a} and {b} hold one net at two voltages"),
             LoadError::SupplyNotFixed(pin) => write!(f, "{pin} is not supplied by a fixed voltage"),
         }
@@ -242,6 +287,7 @@ impl Names {
 
 pub(crate) struct Loaded {
     pub names: Names,
+    pub metal: Metal,
     pub groups: Vec<Group>,
     pub cores: Vec<Box<dyn Core>>,
     /// The parts without power, with the pin that should bring it.
@@ -280,12 +326,18 @@ fn check(netlist: &Netlist, limits: &Limits) -> Result<(), LoadError> {
         part: part.map(|p| p.id.clone()),
     };
     let pins: usize = netlist.parts.iter().map(|p| p.pins.len()).sum();
+    let elements: usize = netlist.parts.iter().map(|p| p.elements.len()).sum();
     let is_core = |p: &&PartSpec| matches!(p.inside, Inside::Core(_));
     for (what, number, limit) in [
         ("parts", netlist.parts.len(), limits.parts),
         ("wires", netlist.wires.len(), limits.wires),
         ("baud links", netlist.bauds.len(), limits.parts),
         ("pins", pins, limits.pins.min(usize::from(u16::MAX))),
+        (
+            "elements",
+            elements,
+            limits.elements.min(usize::from(u16::MAX)),
+        ),
         (
             "chips",
             netlist.parts.iter().filter(is_core).count(),
@@ -340,18 +392,33 @@ fn check(netlist: &Netlist, limits: &Limits) -> Result<(), LoadError> {
         {
             return Err(LoadError::Join(part.id.clone()));
         }
+        for (element, spec) in part.elements.iter().enumerate() {
+            let looks = |pin: u16| {
+                let pin = part.pins.get(usize::from(pin));
+                pin.is_none_or(|p| p.role == PinRole::Observer)
+            };
+            // False for NaN.
+            let most = spec.most_amps.is_none_or(|most| most >= 0.0);
+            if looks(spec.a) || looks(spec.b) || !most {
+                let part = part.id.clone();
+                return Err(LoadError::Element { part, element });
+            }
+        }
     }
     Ok(())
 }
 
 /// The nets: which pins are one piece of metal, and which of those pieces have a fixed voltage. A pin is
 /// known by its number in the whole circuit, in canonical order, and a net by its least pin.
-struct Metal {
+#[derive(Clone)]
+pub(crate) struct Metal {
     /// The number of the first pin of each part.
     first: Vec<u32>,
     /// The net of each pin.
     net: Vec<u32>,
-    fixed: BTreeMap<u32, f64>,
+    pub fixed: BTreeMap<u32, f64>,
+    /// The pins that hold the fixed nets.
+    pub rails: BTreeMap<u32, Vec<u32>>,
 }
 
 impl Metal {
@@ -386,11 +453,16 @@ impl Metal {
         }
         let net: Vec<u32> = (0..pins).map(|pin| sets.root(pin)).collect();
         let mut rails: BTreeMap<u32, (f64, PinRef)> = BTreeMap::new();
+        let mut pins_of: BTreeMap<u32, Vec<u32>> = BTreeMap::new();
         for (part, &first) in netlist.parts.iter().zip(&first) {
             for (pin, number) in part.pins.iter().zip(first..) {
                 let PinRole::Rail(volts) = pin.role else {
                     continue;
                 };
+                pins_of
+                    .entry(net[number as usize])
+                    .or_default()
+                    .push(number);
                 let name = PinRef::new(&part.id, &pin.name);
                 let rail = rails.entry(net[number as usize]).or_insert((volts, name));
                 // One reference of many boards is one net at 0 V, so equal voltages are no conflict.
@@ -404,7 +476,22 @@ impl Metal {
             .into_iter()
             .map(|(net, (volts, _))| (net, volts))
             .collect();
-        Ok(Metal { first, net, fixed })
+        Ok(Metal {
+            first,
+            net,
+            fixed,
+            rails: pins_of,
+        })
+    }
+
+    /// The numbers of a pin and of its net in the whole circuit.
+    pub fn net_of(&self, part: u32, pin: u16) -> Option<(u32, u32)> {
+        let first = *self.first.get(part as usize)?;
+        let end = self.first.get(part as usize + 1);
+        let end = end.map_or(self.net.len(), |&e| e as usize);
+        let number = first + u32::from(pin);
+        let net = self.net.get(..end)?.get(number as usize)?;
+        Some((number, *net))
     }
 
     fn volts(&self, pin: u32) -> Option<f64> {
@@ -455,7 +542,7 @@ fn groups(netlist: &Netlist, metal: &Metal, bauds: &[(u32, Baud)], one_group: bo
     for (number, part) in netlist.parts.iter().enumerate() {
         let number = number as u32;
         // Metal joins nets, and that is done.
-        if matches!(part.inside, Inside::Nothing) {
+        if part.is_metal() {
             continue;
         }
         if one_group {
@@ -515,6 +602,16 @@ pub(crate) fn load(
                 driven[metal.net[number as usize] as usize] = true;
             }
         }
+        for pin in part.elements.iter().flat_map(|e| [e.a, e.b]) {
+            let number = first + u32::from(pin);
+            driven[metal.net[number as usize] as usize] = true;
+            // Also a second supply pin, which nothing else looks at.
+            let pin = &part.pins[usize::from(pin)];
+            if pin.role != PinRole::Io && metal.volts(number).is_none() {
+                let name = PinRef::new(&part.id, &pin.name);
+                return Err(LoadError::SupplyNotFixed(name));
+            }
+        }
     }
     let bauds = baud_links(&netlist, &names)?;
     let group_of = groups(&netlist, &metal, &bauds, one_group);
@@ -524,7 +621,7 @@ pub(crate) fn load(
     let mut not_powered = Vec::new();
     let mut local = vec![0; netlist.parts.len()];
     for (ix, part) in netlist.parts.into_iter().enumerate() {
-        if matches!(part.inside, Inside::Nothing) {
+        if part.is_metal() {
             continue;
         }
         let first = metal.first[ix];
@@ -536,6 +633,7 @@ pub(crate) fn load(
     }
     let mut loaded = Loaded {
         names,
+        metal,
         groups: Vec::with_capacity(building.len()),
         cores: Vec::new(),
         not_powered,
@@ -553,19 +651,28 @@ pub(crate) fn load(
             })
         });
         let bauds = bauds.collect();
-        loaded
-            .groups
-            .push(group.finish(bauds, &mut loaded.cores, limits));
+        let group = group.finish(bauds, &mut loaded.cores, limits, &loaded.names)?;
+        loaded.groups.push(group);
     }
     Ok(loaded)
+}
+
+/// A net by its number in the circuit.
+#[derive(Default)]
+struct Members {
+    /// The pins that can drive or read it.
+    pins: Vec<u32>,
+    /// The part of the first pin, and whether there is another one.
+    part: Option<u32>,
+    many: bool,
 }
 
 #[derive(Default)]
 struct Building {
     parts: Vec<Part>,
     pins: Vec<Pin>,
-    /// Local numbers of the nets, by their number in the circuit, with their pins.
-    nets: BTreeMap<u32, Vec<u32>>,
+    nets: BTreeMap<u32, Members>,
+    elements: Vec<Wired>,
     behaviours: Vec<Box<dyn Behaviour>>,
     reacting: Vec<u32>,
     cores: Vec<Box<dyn Core>>,
@@ -576,20 +683,28 @@ impl Building {
     fn add(&mut self, ix: u32, spec: PartSpec, first: u32, rails: Rails, metal: &Metal) {
         let part = self.parts.len() as u32;
         let first_pin = self.pins.len() as u32;
+        let acts = !matches!(spec.inside, Inside::Nothing);
+        let changes = matches!(spec.inside, Inside::Behaviour(_));
+        let role = |role| spec.pins.iter().position(|p| p.role == role);
+        let (supply_pin, ground_pin) = (role(PinRole::Supply), role(PinRole::Ground));
         for ((pin, number), n) in spec.pins.iter().zip(first..).zip(0..) {
             let volts = metal.volts(number);
             let io = pin.role == PinRole::Io;
             if io && volts.is_none() {
                 let members = self.nets.entry(metal.net[number as usize]).or_default();
-                members.push(self.pins.len() as u32);
+                members.many |= *members.part.get_or_insert(part) != part;
+                if acts {
+                    members.pins.push(self.pins.len() as u32);
+                }
             }
             self.pins.push(Pin {
                 part,
                 number: n,
                 // The number in the circuit, until all nets are known.
                 net: (io && volts.is_none()).then_some(metal.net[number as usize]),
-                drives: io,
+                drives: io && acts,
                 branch: Branch::default(),
+                place: 0,
                 thresholds: pin.sense.filter(|_| io).and_then(|s| rails.thresholds(s)),
                 level: Level::Low,
                 seen: volts.unwrap_or(0.0),
@@ -614,12 +729,44 @@ impl Building {
                 self.cores.push(core);
                 Local::Core(self.cores.len() as u32 - 1)
             }
-            Inside::Nothing => return,
+            Inside::Nothing => Local::Nothing,
         };
+        let first_element = self.elements.len() as u32;
+        let elements = spec.elements.len() as u16;
+        for e in spec.elements {
+            // The ends come with the island.
+            let (a, b) = (Node::Fixed(0.0), Node::Fixed(0.0));
+            let what = match e.what {
+                Conductor::Resistor(ohms) => Element::Resistor { a, b, ohms },
+                Conductor::Switch { ohms, closed } => Element::Switch { a, b, ohms, closed },
+                Conductor::Source { volts, ohms } => Element::Source { a, b, volts, ohms },
+                Conductor::Junction(model) => Element::Junction {
+                    anode: a,
+                    cathode: b,
+                    model,
+                },
+            };
+            self.elements.push(Wired {
+                part,
+                a: e.a,
+                b: e.b,
+                what,
+                most_amps: e.most_amps,
+                island: 0,
+                number: 0,
+                place: changes.then_some(0),
+                planned: 0.0,
+            });
+        }
         self.parts.push(Part {
             ix,
             first_pin,
             pins: spec.pins.len() as u16,
+            first_element,
+            elements,
+            most_amps: spec.most_amps,
+            supply_pin: supply_pin.map(|p| p as u16),
+            ground_pin: ground_pin.map(|p| p as u16),
             rails,
             inside,
             controls: spec.controls,
@@ -631,28 +778,159 @@ impl Building {
         });
     }
 
-    fn finish(self, bauds: Vec<Baud>, cores: &mut Vec<Box<dyn Core>>, limits: &Limits) -> Group {
+    /// Joins the nets that elements connect. The numbers in an island follow the canonical order of its nets,
+    /// drives and elements, so they do not depend on what else is in the group.
+    fn islands(
+        elements: &mut [Wired],
+        parts: &[Part],
+        pins: &mut [Pin],
+        nets: &mut [Net],
+        members: &[u32],
+        limits: &Limits,
+        names: &Names,
+    ) -> Result<Vec<Island>, LoadError> {
+        let slot =
+            |e: &Wired, pin: u16| (parts[e.part as usize].first_pin + u32::from(pin)) as usize;
+        let mut sets = Sets::new(nets.len());
+        for e in elements.iter() {
+            if let (Some(a), Some(b)) = (pins[slot(e, e.a)].net, pins[slot(e, e.b)].net) {
+                sets.join(a, b);
+            }
+        }
+        // By the least net; an element between fixed nets is an island without nets.
+        let mut found: BTreeMap<(u32, usize), Vec<usize>> = BTreeMap::new();
+        for (number, e) in elements.iter().enumerate() {
+            let net = pins[slot(e, e.a)].net.or(pins[slot(e, e.b)].net);
+            let key = net.map_or((u32::MAX, number), |net| (sets.root(net), 0));
+            found.entry(key).or_default().push(number);
+        }
+        let mut nets_of: BTreeMap<u32, Vec<u32>> = BTreeMap::new();
+        for net in 0..nets.len() as u32 {
+            let root = sets.root(net);
+            if found.contains_key(&(root, 0)) {
+                nets_of.entry(root).or_default().push(net);
+            }
+        }
+        let mut islands = Vec::with_capacity(found.len());
+        for ((root, _), inside) in found {
+            let island = islands.len() as u32;
+            let own = nets_of.remove(&root).unwrap_or_default();
+            let mut circuit = Circuit {
+                nets: own.len() as u32,
+                elements: Vec::new(),
+            };
+            let mut drives = Vec::new();
+            for (&net, n) in own.iter().zip(0..) {
+                nets[net as usize].island = Some((island, n));
+                for &pin in &members[nets[net as usize].members.clone()] {
+                    pins[pin as usize].place = drives.len() as u32;
+                    drives.push(pin);
+                    circuit.elements.push(Element::Drive {
+                        a: Node::Net(n),
+                        volts: 0.0,
+                        siemens: 0.0,
+                    });
+                }
+            }
+            let mut changing = Vec::new();
+            for &number in &inside {
+                let [a, b] = [elements[number].a, elements[number].b].map(|pin| {
+                    let pin = &pins[slot(&elements[number], pin)];
+                    let place = pin.net.and_then(|net| nets[net as usize].island);
+                    place.map_or(Node::Fixed(pin.seen), |(_, n)| Node::Net(n))
+                });
+                let e = &mut elements[number];
+                match &mut e.what {
+                    Element::Resistor { a: from, b: to, .. }
+                    | Element::Switch { a: from, b: to, .. }
+                    | Element::Source { a: from, b: to, .. }
+                    | Element::Junction {
+                        anode: from,
+                        cathode: to,
+                        ..
+                    } => (*from, *to) = (a, b),
+                    Element::Drive { .. } => {}
+                }
+                (e.island, e.number) = (island, circuit.elements.len() as u32);
+                if let Some(place) = &mut e.place {
+                    *place = (drives.len() + changing.len()) as u32;
+                    changing.push(e.number);
+                }
+                circuit.elements.push(e.what);
+            }
+            let limits = eon_prova_analog::Limits {
+                unknowns: limits.unknowns,
+                elements: usize::MAX,
+            };
+            circuit.check(&limits).map_err(|error| {
+                let wired = |n: usize| {
+                    let e = &elements[inside[n.saturating_sub(drives.len()).min(inside.len() - 1)]];
+                    let part = &parts[e.part as usize];
+                    let element = e.number_in(part, elements);
+                    (names.part(part.ix).to_owned(), element)
+                };
+                match error {
+                    CircuitError::SourceLoop(n) => {
+                        let (part, element) = wired(n);
+                        LoadError::SourceLoop { part, element }
+                    }
+                    CircuitError::Number(n) | CircuitError::UnknownNet(n) => {
+                        let (part, element) = wired(n);
+                        LoadError::Element { part, element }
+                    }
+                    CircuitError::TooManyUnknowns { limit }
+                    | CircuitError::TooManyElements { limit } => LoadError::TooMany {
+                        what: "unknowns in what its elements join",
+                        limit,
+                        part: Some(wired(0).0),
+                    },
+                }
+            })?;
+            islands.push(Island::new(own, drives, circuit, &changing));
+        }
+        Ok(islands)
+    }
+
+    fn finish(
+        self,
+        bauds: Vec<Baud>,
+        cores: &mut Vec<Box<dyn Core>>,
+        limits: &Limits,
+        names: &Names,
+    ) -> Result<Group, LoadError> {
         let mut pins = self.pins;
         let mut nets = Vec::with_capacity(self.nets.len());
         let mut members: Vec<u32> = Vec::new();
         let mut floating = Vec::new();
+        let local: BTreeMap<u32, u32> = self.nets.keys().copied().zip(0..).collect();
+        for pin in &mut pins {
+            pin.net = pin.net.and_then(|net| local.get(&net).copied());
+        }
         for (net, of_net) in self.nets.into_values().enumerate() {
-            let part = |pin: u32| pins[pin as usize].part;
             let reads = |&pin: &u32| pins[pin as usize].thresholds.is_some();
-            if of_net.iter().any(|&p| part(p) != part(of_net[0])) && of_net.iter().any(reads) {
+            if of_net.many && of_net.pins.iter().any(reads) {
                 floating.push(net as u32);
             }
-            for &pin in &of_net {
-                pins[pin as usize].net = Some(net as u32);
-            }
             let start = members.len();
-            members.extend(of_net);
+            members.extend(of_net.pins);
             nets.push(Net {
+                island: None,
                 members: start..members.len(),
                 touched: false,
                 floats: false,
             });
         }
+        let mut elements = self.elements;
+        let islands = Building::islands(
+            &mut elements,
+            &self.parts,
+            &mut pins,
+            &mut nets,
+            &members,
+            limits,
+            names,
+        )?;
+        let metered = (0..).zip(&elements).filter(|(_, e)| e.most_amps.is_some());
         let start = cores.len();
         cores.extend(self.cores);
         let mut group = Group {
@@ -665,6 +943,11 @@ impl Building {
             cores: start..cores.len(),
             chips: self.chips,
             bauds,
+            islands,
+            metered: metered.map(|(number, _)| (number, 0.0)).collect(),
+            elements,
+            closed_at: SimTime::ZERO,
+            failed: None,
             queue: Queue::default(),
             inputs: BTreeMap::new(),
             planned: 0,
@@ -675,6 +958,6 @@ impl Building {
             scratch: Scratch::default(),
         };
         group.plan_start();
-        group
+        Ok(group)
     }
 }

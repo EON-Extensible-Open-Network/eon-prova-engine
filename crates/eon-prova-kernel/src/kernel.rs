@@ -4,12 +4,13 @@
 //! All groups together, and what a host sees of them (docs/architecture.md, sections 4.2, 6 and 9).
 
 use crate::group::Group;
-use crate::load::{load, Loaded, Names};
+use crate::load::{load, Loaded, Metal, Names};
 use crate::log::{Entry, Fnv, Trace, What};
 use crate::{
     Core, Diagnostic, Fault, Level, LoadError, Netlist, Raised, Severity, TraceMode, ViewValue,
     Work,
 };
+use eon_prova_analog::Held;
 use eon_prova_time::{Clock, Freq, SimTime, Span};
 use std::collections::{BTreeMap, VecDeque};
 
@@ -29,6 +30,28 @@ const TICK: Span = Span::from_ps(1);
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct PartIx(pub u32);
 
+/// The number of a net: pins that are one piece of metal have the same.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct NetIx(pub u32);
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct NetReading {
+    /// Above the common reference. In a net that nothing holds only the differences to the nets that
+    /// elements join to it mean something.
+    pub volts: f64,
+    pub held: Held,
+}
+
+/// The current through an element from its `a` to its `b`.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ElementReading {
+    pub amps: f64,
+    /// The sum of the current over the time from the start until `at`. The difference of two readings
+    /// divided by the time between them is the exact mean current: the light of an LED on PWM.
+    pub amp_seconds: f64,
+    pub at: SimTime,
+}
+
 /// What a circuit may cost. A hostile one is refused or stopped, never followed.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Limits {
@@ -37,6 +60,10 @@ pub struct Limits {
     pub pins: usize,
     pub wires: usize,
     pub cores: usize,
+    /// Of all parts together. Never more than 65 535.
+    pub elements: usize,
+    /// Of one island: its nets, one more for each junction, and one for each small resistance or source.
+    pub unknowns: usize,
     /// Changes of pins that the chips of a group have announced and that are still to come.
     pub planned_changes: usize,
     pub probes: usize,
@@ -57,6 +84,8 @@ impl Default for Limits {
             pins: 65_535,
             wires: 65_536,
             cores: 64,
+            elements: 16_384,
+            unknowns: 1_000,
             planned_changes: 1_000_000,
             probes: 64,
             probe_points: 1_000_000,
@@ -204,6 +233,9 @@ pub struct Kernel {
 #[derive(Clone)]
 struct State {
     names: Names,
+    metal: Metal,
+    /// The group and the number in it, of the nets that are not only metal.
+    nets: BTreeMap<u32, (u32, u32)>,
     /// The group and the number in it, of the parts that are not only metal.
     places: Vec<Option<(u32, u32)>>,
     groups: Vec<Group>,
@@ -230,15 +262,23 @@ impl Kernel {
         let limits = &options.limits;
         let Loaded {
             names,
+            metal,
             mut groups,
             cores,
             not_powered,
             parts,
         } = load(netlist, limits, options.one_group)?;
         let mut places = vec![None; parts];
+        let mut nets = BTreeMap::new();
         for (number, group) in groups.iter_mut().enumerate() {
             for (local, part) in group.parts.iter().enumerate() {
                 places[part.ix as usize] = Some((number as u32, local as u32));
+                for pin in 0..part.pins {
+                    let local = group.pins[part.first_pin as usize + usize::from(pin)].net;
+                    if let (Some((_, net)), Some(local)) = (metal.net_of(part.ix, pin), local) {
+                        nets.insert(net, (number as u32, local));
+                    }
+                }
             }
             for pin in &mut group.pins {
                 pin.watched = options.trace != TraceMode::Off;
@@ -257,6 +297,8 @@ impl Kernel {
         let state = State {
             log: not_powered.collect(),
             names,
+            metal,
+            nets,
             places,
             groups,
             front: SimTime::ZERO,
@@ -310,7 +352,7 @@ impl Kernel {
             let fronts = state.groups.iter().map(Group::front);
             state.front = fronts.fold(target.after(TICK), SimTime::min);
             if state.front > closing {
-                let looked_at = state.groups.iter().map(|g| 1 + g.floating.len() as u64);
+                let looked_at = state.groups.iter().map(Group::closing_work);
                 work.take(1 + looked_at.sum::<u64>());
                 state.close(closing);
             }
@@ -429,6 +471,92 @@ impl Kernel {
         sent.map_or(0, |p| p.times.since(since, out))
     }
 
+    /// The net of a pin of any part, also of one that is only metal.
+    pub fn net(&self, part: PartIx, pin: u16) -> Option<NetIx> {
+        self.state.metal.net_of(part.0, pin).map(|(_, n)| NetIx(n))
+    }
+
+    /// The voltage of a net as it stands. Reading changes nothing, here and in the functions below.
+    pub fn net_volts(&self, net: NetIx) -> NetReading {
+        let state = &self.state;
+        let (volts, held) = match (state.metal.fixed.get(&net.0), state.nets.get(&net.0)) {
+            (Some(&volts), _) => (volts, Held::Firmly),
+            (_, Some(&(group, net))) => state.groups[group as usize].net_volts(net),
+            _ => (0.0, Held::Not),
+        };
+        NetReading { volts, held }
+    }
+
+    /// The current that flows out of a part through this pin into its net, in amperes. Over all pins of a
+    /// net it adds up to 0, so on the way through wires it follows from the pins on one side of a wire.
+    /// Metal only passes current on: 0. A pin that holds the net at its voltage gives what the others take;
+    /// several of them on one net share it in a way that ideal supplies do not know: `None`, as for a pin
+    /// that is not there. A supply or ground pin of a part has the current of the part's drives, not what
+    /// the part itself uses.
+    pub fn pin_amps(&self, part: PartIx, pin: u16) -> Option<f64> {
+        let state = &self.state;
+        let (number, net) = state.metal.net_of(part.0, pin)?;
+        let own = |part: u32, pin: u16| {
+            let place = state.places.get(part as usize).copied().flatten();
+            place.map_or(0.0, |(g, p)| state.groups[g as usize].pin_amps(p, pin))
+        };
+        let rails = state.metal.rails.get(&net);
+        let Some(rails) = rails.filter(|rails| rails.contains(&number)) else {
+            return Some(own(part.0, pin));
+        };
+        if rails.len() > 1 {
+            return None;
+        }
+        let parts = state.groups.iter().flat_map(|g| &g.parts);
+        let pins = parts.flat_map(|p| (0..p.pins).map(|pin| (p.ix, pin)));
+        let others = |&(p, pin): &(u32, u16)| {
+            let place = state.metal.net_of(p, pin);
+            place.is_some_and(|(n, on)| on == net && n != number)
+        };
+        let here = pins.filter(others);
+        Some(0.0 - here.map(|(p, pin)| own(p, pin)).sum::<f64>())
+    }
+
+    /// What flows through an element of a part.
+    pub fn element(&self, part: PartIx, element: u16) -> Option<ElementReading> {
+        let state = &self.state;
+        let (group, local) = state.places.get(part.0 as usize).copied().flatten()?;
+        let group = &state.groups[group as usize];
+        let of = &group.parts[local as usize];
+        if element >= of.elements {
+            return None;
+        }
+        let e = &group.elements[(of.first_element + u32::from(element)) as usize];
+        let island = &group.islands[e.island as usize];
+        // When the work was spent some groups are ahead of others.
+        let at = state.done().max(island.since());
+        Some(ElementReading {
+            amps: island.amps(e.number),
+            amp_seconds: island.flowed(e.number, at) / 1e12,
+            at,
+        })
+    }
+
+    /// The parts that elements join directly or through others to an element of this one, itself included.
+    pub fn around(&self, part: PartIx) -> Vec<PartIx> {
+        let place = self.state.places.get(part.0 as usize).copied().flatten();
+        let Some((group, local)) = place else {
+            return Vec::new();
+        };
+        let group = &self.state.groups[group as usize];
+        let islands = 0..group.islands.len() as u32;
+        let part = group.parts[local as usize].ix;
+        let mut around: Vec<PartIx> = islands
+            .map(|island| group.parts_of(island))
+            .filter(|parts| parts.contains(&part))
+            .flatten()
+            .map(PartIx)
+            .collect();
+        around.sort_unstable();
+        around.dedup();
+        around
+    }
+
     /// In the order of their first times. The list only grows, but the counts in it change.
     pub fn diagnostics(&self) -> &[Raised] {
         &self.state.raised
@@ -480,12 +608,14 @@ impl State {
         SimTime::from_ps(self.front.ps().saturating_sub(1))
     }
 
-    /// A chip that has failed holds its group at that time. When all others have come that far the
-    /// simulation ends there, so it does not matter which group ran first.
+    /// A chip or an island that has failed holds its group at that time. When all others have come that far
+    /// the simulation ends there, so it does not matter which group ran first.
     fn fault(&self) -> Option<(SimTime, Fault)> {
-        let mut all = self.groups.iter().flat_map(|g| &g.chips);
-        let fault = all.find_map(|c| c.fault.filter(|_| c.next == self.front))?;
-        Some((self.front, fault))
+        let chips = self.groups.iter().flat_map(|g| &g.chips);
+        let chips = chips.filter_map(|c| Some((c.next, c.fault?)));
+        let islands = self.groups.iter().filter_map(|g| g.failed);
+        let now = chips.chain(islands).filter(|f| f.0 == self.front);
+        now.reduce(|a, b| (a.0, a.1.min_part(b.1)))
     }
 
     fn close(&mut self, at: SimTime) {
