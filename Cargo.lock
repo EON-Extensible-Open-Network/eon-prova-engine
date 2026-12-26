@@ -106,6 +106,7 @@ name = "eon-prova-avr"
 version = "0.0.0-alpha"
 dependencies = [
  "eon-prova-avrasm",
+ "eon-prova-firmware",
 ]
 
 [[package]]

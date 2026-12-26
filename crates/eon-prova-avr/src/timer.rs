@@ -338,9 +338,35 @@ impl Timer {
         &self.config
     }
 
-    /// The counter as it was at its last step.
-    pub fn counter(&self) -> u16 {
-        self.tcnt
+    /// What TCNT shows now, without the effects of reading it.
+    pub fn counter(&self, cpu: &Cpu) -> u16 {
+        if self.tcnt_updated {
+            return self.tcnt_next;
+        }
+        let elapsed = cpu.cycles.saturating_sub(self.last_cycle);
+        let steps = elapsed.checked_div(u64::from(self.divider)).unwrap_or(0);
+        if steps == 0 {
+            return self.tcnt; // which may be above the top
+        }
+        let top = u64::from(self.top());
+        if !self.is_phase() {
+            return ((u64::from(self.tcnt) + steps) % (top + 1)) as u16;
+        }
+        // Up to the top and down again, or on to the highest value if it is above the top.
+        let (mut value, mut up) = (self.tcnt, self.counting_up);
+        if value == 0 && top == 0 {
+            return 0;
+        }
+        for _ in 0..steps {
+            if up {
+                value = value.wrapping_add(1);
+                up = u64::from(value) != top;
+            } else {
+                value = value.wrapping_sub(1);
+                up = value == 0;
+            }
+        }
+        value & self.max()
     }
 
     fn max(&self) -> u16 {

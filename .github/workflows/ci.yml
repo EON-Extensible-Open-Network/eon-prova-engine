@@ -118,6 +118,10 @@ jobs:
       - run: npm ci
       - run: node build.mjs --twice
       - run: node check.mjs
+      - name: The engine does what the records say, in every program
+        run: rustup show && cargo test --release --locked -p eon-prova-avr --test oracle -- --nocapture
+        env:
+          EON_PROVA_ORACLE: ${{ github.workspace }}/oracle
       - run: node variants.mjs --check
       - run: node coverage.mjs --check
       # All sketches take about 25 minutes; these cover every check.

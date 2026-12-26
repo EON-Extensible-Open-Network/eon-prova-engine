@@ -1017,7 +1017,7 @@ fn should_not_overrun_when_top_current_value_in_phase_correct_mode() {
     run_instructions(&mut avr, program.lines.len());
 
     assert_eq!(avr.read_data(R17), 255);
-    assert_eq!(avr.timers[0].counter(), 0); // TCNT should wrap
+    assert_eq!(avr.timers[0].counter(&avr.cpu), 0); // TCNT should wrap
 }
 
 /// should increment 16-bit TCNT by 1
