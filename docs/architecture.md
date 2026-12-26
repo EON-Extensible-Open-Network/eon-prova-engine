@@ -121,13 +121,24 @@ unknowns, not one of twenty.  A battery with inner resistance is not fixed and j
 | Island | Contains | Solved | Cost |
 |---|---|---|---|
 | bare | one net, only pins | `V = Σ Gᵢ·Vᵢ / Σ Gᵢ`, canonical order | 7 ns per edge **[M2]** |
-| static | plus resistors, diodes, LEDs, switches, pots | Newton from a **fixed** start, result kept per input state | 12 ns per edge once seen **[M2]** |
+| static | plus resistors, diodes, LEDs, switches, pots | Newton from a **fixed** start (all unknowns 0 V, 0 A, junctions 0 V), then the ladder of §3.3, then the sources ramped from 0; result kept per input state | 12 ns per edge once seen **[M2]** |
 | dynamic | plus any capacitor, coil, transistor, op-amp, motor | integrated in time, starts from its last state | §3 |
 
-**Why static islands may be remembered.** Networks of positive resistors, independent sources and diodes with rising curves have exactly one solution. So
-the solution is a pure function of (driver states, element values), and remembering it cannot change a result. The key is the exact bits of those values;
-up to 64 entries, oldest out. Newton always starts from the same guess, so hit and miss are bit-identical. Transistor or op-amp circuits may have two
-stable states (a latch): they remember, so they are dynamic.
+**Why static islands may be remembered.** Positive resistors, independent sources and junctions whose current rises strictly with voltage have exactly one
+solution. Remembering does not rely on it: every solve starts from the same guess **and finds its pivot order anew**; nothing of an earlier state (voltages,
+limiter memory, pivot order) is used. So hit and miss are bit-identical. Keeping the pivot order of an earlier state changed the last bits in 401 of 3 000
+networks; finding it anew, in none **[M13]**. The key is the exact bits of the driver states and element values; up to 64 entries, oldest out. Transistor or
+op-amp circuits may have two stable states (a latch): they remember, so they are dynamic. Transistors in static islands are not tested.
+
+**Reference nets.** Before each static solve the nets are grouped over everything that conducts: resistors, closed switches, sources, junctions in either
+direction. Open switches do not join. A group without a fixed net (a battery and an LED without ground) gets a reference: its first net in canonical order
+has 1 S to 0 V besides its 10⁻¹² S. No current of the circuit flows there; differences inside the group are exact. The groups follow the switch states, so
+they belong to the solve, not to the load. Why: without it only 10⁻¹² S per net holds the whole group, less than the rounding of 1 S and more inside it,
+and 118 of 1 000 battery-and-LED circuits without ground failed; with it none **[M13]**.
+
+**Barely held nets.** After the solve, group again, leaving out junctions with a slope under 10⁻¹⁰ S and resistors over 10¹⁰ Ω. A net whose group has no
+fixed or reference net is *barely held*: meters show its value marked "floating". Its last mV may be rounding. The mark also falls on some right values
+(inside an underfed LED string), so it marks the number and never hides it.
 
 **What happens when something is clipped to a digital net:**
 
@@ -175,12 +186,24 @@ Not planned: transmission lines, coupling between wires, breadboard capacitance,
 
 ## 3. The solver
 ### 3.1 Formulation
-Modified nodal analysis per island: unknowns are the non-fixed node voltages, plus one branch current per coil, ideal source or op-amp output. Storage
-elements store **charge** `q = C·v` or **flux** `φ = L·i`, not voltages, so charge is conserved for nonlinear capacitors. `Element` is an enum (Resistor,
-Switch, Diode, Capacitor, Inductor, Source, Bjt, Mosfet, OpAmp, MotorWinding), not a trait: the set is ours, it must be `Clone`, and a third party gets
-variable resistors and drives, not raw matrix access.
+Modified nodal analysis per island: unknowns are the non-fixed node voltages, plus one branch current per coil, ideal source, op-amp output, closed switch
+or resistor under 1 Ω. Storage elements store **charge** `q = C·v` or **flux** `φ = L·i`, not voltages, so charge is conserved for nonlinear capacitors.
+`Element` is an enum (Resistor, Switch, Diode, Capacitor, Inductor, Source, Bjt, Mosfet, OpAmp, MotorWinding), not a trait: the set is ours, it must be
+`Clone`, and a third party gets variable resistors and drives, not raw matrix access.
+
+**Small resistances and junctions.** The branch of a closed switch or a resistor under 1 Ω is `v_a − v_b − R·i = 0`. A resistance of 0, also one that a pot
+at its end stop yields, is 1 mΩ; no element divides by less. Every junction (diode, LED, Zener) has a series resistance, with a net of its own between;
+without it 51 of 1 000 networks with extreme values failed **[M13]**.
+
+**Load errors** (not tested): a model card without a series resistance, or with one under 1 µΩ; a value that is not finite; a resistance that is still not
+positive; `Is` or `n` not positive; a value outside the range tried: resistance 1 mΩ to 10¹² Ω (a series resistance from 1 µΩ), sources up to 100 kV, `Is`
+10⁻⁴⁰ to 10⁻³ A, `n` 0.5 to 10.
 
 ### 3.2 Integration: two-stage SDIRK (Alexander), order 2, L-stable
+**The dynamic part is unproven.** In throw-away code all 51 realistic runs finished; 20 of the 21 that differ from ngspice have an explained cause and 1 has
+not; the larger populations have not been run, and the junction models there had no series resistance. Nothing may be built on it before that experiment is
+finished.
+
 `γ = 1 − 1/√2`, stages at `γh` and `h`; each stage has the form of one backward Euler step, `(q(x) − q_base)/(γh) = i(x)`, with the same matrix for both
 stages.
 
@@ -198,30 +221,41 @@ One-step methods also make the pending step cheap to discard: the state at its s
 gave a worst error of 50 µV at 36 steps per edge (490 Hz, τ = 1 ms), 10⁻³ gave 447 µV at 13.5 steps. One step of a 10-bit ADC at 5 V is 4.9 mV.
 
 ### 3.3 Newton and convergence
-1. Plain Newton; junction voltage steps are limited, as in SPICE. Converged when every `|Δv| < 1 µV + 10⁻⁶·|v|` and the residual current is under 1 pA +
-   10⁻⁶ of the largest term. At most 50 iterations.
-2. Dynamic: halve the step, down to 1 ns. Static: raise a conductance to ground from 10⁻³ S down to 10⁻¹² S by decades; then ramp the sources.
+1. Newton with the junction limiter of SPICE; a junction between two fixed nets is not limited. "Limited" is what the limiter decided, never a comparison of
+   recomputed voltages. Converged when all three hold: nothing was limited; the last move was under `1 µV + 10⁻⁶·|v|` (branch currents `1 nA + 10⁻⁶·|i|`);
+   and in every row `r`, with residual `f`, Jacobian `J` and unknowns `x`:
+   `|f_r| ≤ base + 10⁻⁶·T_r + 4·2⁻⁵³·( Σ_c |J_rc·x_c| + |Σ_c J_rc|·V_fix )`
+   `base` is 1 pA for a net's row and 1 µV for a branch's; `T_r` is the largest term of the row; `V_fix` is the largest magnitude of a fixed net, and the
+   product with it is only in the rows of nets. The last part is the rounding of the row itself (the factor 4 was chosen, not tuned): without it 25 of 3 000
+   networks failed **[M13]**. At most 50 iterations; at the 50th the last move is not asked for when every row is within the rounding part alone.
+2. Dynamic: halve the step, down to 1 ns. Static: first the ladder, a conductance to 0 V on every net, 10⁻³ S down to 10⁻¹² S by decades, each rung from
+   the last one. Then the ramp: sources from 0, first step 0.1, × 1.5 after success, × 0.25 after failure, stop under 10⁻⁶ or after 400 steps. Then item 3.
 3. Still nothing: the island is failed, `SolverFailed` names its parts, the simulation **stops**. It never shows the last iterate as a result.
 
-- **Floating nodes and singular matrices:** every node has 10⁻¹² S to the reference (5 pA at 5 V). Whether a net *floats* is decided by the graph (is there
-  a conducting path to a source), not by the number that comes out.
+For static islands, items 1 and 2 with §2.2 and §3.1 were checked on 49 200 networks against 60-digit arithmetic: no failure, and no net that is firmly
+held was off by more than 1 mV + 0.1 % **[M13]**.
+
+- **Floating nodes and singular matrices:** every net has 10⁻¹² S to 0 V (5 pA at 5 V). Whether a net *floats* is decided by the graph, not by the number
+  that comes out: reference nets and barely held nets, §2.2.
 - **Switches:** two-valued resistors, 10 mΩ closed (attribute), open = absent. No topology change. A switch changes at an event, so it is a breakpoint like
   any drive.
 - **Ideal sources:** to ground they make fixed nets and vanish; elsewhere they cost a branch current. Two different ideal sources on one net is a load
-  error (`SupplyShort`). A 0 Ω resistor is 1 mΩ.
+  error (`SupplyShort`), and so is a loop of ideal floating sources (not tested).
 
 ### 3.4 Matrices
-One path for all sizes: at load, order the pivots (Markowitz count, threshold 10⁻³ on nominal values) and **record the elimination as a list of
-operations** on a flat array; each factorisation replays it. Measured **[M4]** against dense LU with row pivoting:
+One path for all sizes: order the pivots (Markowitz count, threshold 10⁻³) and **record the elimination as a list of operations** on a flat array; each
+factorisation replays it. A static island finds the order anew at every solve (§2.2), a dynamic one at load on nominal values. Replay measured **[M4]**
+against dense LU with row pivoting:
 
 | unknowns | 2 | 4 | 8 | 16 | 32 | 50 | 100 | 200 |
 |---|---|---|---|---|---|---|---|---|
 | dense, ns | 14 | 44 | 143 | 444 | 1 660 | 4 615 | 24 675 | 200 595 |
 | recorded, ns | 12 | 29 | 75 | 179 | 514 | 974 | 3 295 | 15 395 |
 
-It wins at every size, and the answers agree to 3·10⁻¹⁴. A pivot below 10⁻³ of its column forces a new order: for a static island for that state only (it
-stays a pure function), for a dynamic one from then on. Rejected: a dense path for small islands (a second path to test, and slower); `faer` 0.24 (MIT,
-good, a large tree for islands of ten); KLU (LGPL and C).
+It wins at every size, and the answers agree to 3·10⁻¹⁴. A pivot below 10⁻³ of its column forces a new order: in a static island for that solve only, in a
+dynamic one from then on. The search for the order works on sparse rows (not tested): the dense search of the trial grows with n³ and took 0.24 s at 540
+unknowns and up to 45 s at 839. The largest island tried had 922 unknowns; the limit is in §10. Rejected: a dense path for small islands (a second path to
+test, and slower); `faer` 0.24 (MIT, good, a large tree for islands of ten); KLU (LGPL and C).
 
 ### 3.5 The same bits on every machine
 IEEE 754 fixes the result of `+ − × ÷ √` exactly, and WebAssembly adds nondeterminism only in the bits of NaN. The rest is not fixed: Rust documents the
@@ -728,9 +762,9 @@ has the Turkish and English text. It is raised once per cause.
 Nothing burns in v0: models keep their equations beyond their range and the diagnostic says they are beyond it.
 
 **Untrusted input.** Projects, firmware and later chips are hostile until parsed. Every length is checked before allocation. Starting limits, all in
-`Limits`: 4 096 parts, 65 536 pins and wires, 2 000 unknowns per island, 16 MB firmware, 64 probes of 10^6 points, 64 MB of framebuffers, the last 1 MB of
-serial output per port (a host that reads too late is told how much it missed), 10^6 queued events. Runaway firmware is normal firmware: an endless loop
-spends its budget and returns.
+`Limits`: 4 096 parts, 65 536 pins and wires, 2 000 unknowns per dynamic island and 1 000 per static one (proposed), 16 MB firmware, 64 probes of 10^6
+points, 64 MB of framebuffers, the last 1 MB of serial output per port (a host that reads too late is told how much it missed), 10^6 queued events. Runaway
+firmware is normal firmware: an endless loop spends its budget and returns.
 
 ## 11. Tests
 | What | How |
@@ -872,7 +906,7 @@ to edges by their time and not at the next instruction, and have their own queue
 ## 15. Risks, and the experiment that retires each
 | Risk | Experiment |
 |---|---|
-| The solver was only tried on one storage element; 555, H-bridge with coil and diodes, and a transistor latch may need more convergence help | Slice 4 starts with these four circuits against ngspice, before any part is written |
+| The dynamic solver is unproven (§3.2); 555, H-bridge with coil and diodes, and a transistor latch may need more convergence help | Slice 4 starts with these four circuits against ngspice, before any part is written |
 | Threshold + dynamic island ping-pong (555, comparator oscillators) makes many tiny steps | Same circuits, count steps per period; target below 200 |
 | ARM64 gives other bits | Run the hash programs of M5 and M10 on the ARM CI runners, first thing after the first push |
 | Three or more boards or an RP2040 fall below real time | Windows with copies (M9) on the real adapter; RP2040 interpreter speed on one Dhrystone-like loop before the port begins |
@@ -941,6 +975,7 @@ run.ps1 <exe>`, which pins the process to one performance core. Built with `carg
 | M10 | the AVR port in WebAssembly, state hash against native | `node oracle/wasmavr.mjs <avr_exp.wasm>`; `avr/…/hash.exe` |
 | M11 | two boards joined by gates only: coupled by nets against coupled by influence | `avr/…/gate.exe` |
 | M12 | an SPI byte into a display: instants, log, burst | `avr/…/spi.exe` |
+| M13 | static islands against 60 digits; bits after other histories | `analog2/…/statj.exe`, `hard.exe`, `verify.py`, `again.exe` |
 
 M8 excludes external timer clocks and forced compare, which the trial did not port (D6 was found because an early version included them). M9 used `Vec`
 copies and a polling "slave", not I²C. M2's kernel has the right shape but not the right size. M12 has a synthetic sender, not an emulated one. All speeds

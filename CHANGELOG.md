@@ -10,7 +10,7 @@ SPDX-FileCopyrightText: 2026 EON contributors
 Licence, contribution and security notes, and CI. No functionality yet.
 
 The design of the engine, with what was measured for it, what was rejected and what is
-still at risk: `docs/architecture.md`.
+still at risk: `docs/architecture.md`. The solver of static islands is settled there; the dynamic one is unproven.
 
 The repository is now a workspace of crates under `crates/`. Its rules moved from the CI
 file into `tools/check.sh` and `clippy.toml`, and cover every crate;
