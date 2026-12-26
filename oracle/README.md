@@ -268,7 +268,7 @@ cycle, `u8` kind, `u8` a, `u8` b, `u8` c, `u32` d. Unused fields are 0.
 
 ### Example
 
-The start of `records/tiny.original.rec` (`od -A x -t x1`):
+The first 160 bytes of `records/tiny.original.rec`:
 
 ```
 0000  45 4f 4e 50 52 45 43 00 01 00 01 00 01 00 00 00
