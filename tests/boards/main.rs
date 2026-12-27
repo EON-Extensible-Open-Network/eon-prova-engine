@@ -24,6 +24,7 @@ mod potentiometer;
 mod programs;
 mod rgb_led;
 mod same;
+mod servo;
 mod slide_switch;
 mod uart;
 mod uno;

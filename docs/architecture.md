@@ -641,7 +641,8 @@ end, linear, moved by the control `position`), `pushbutton-6mm` and `pushbutton`
 nanosecond after the control `pressed` changes; no bounce, whatever the attribute `bounce` says), `slide-switch` (`1`,
 `2` the common one, `3`; attribute `position` `left` or `right`, control `position` 0 or 1; both contacts open for 1 ms, estimated, when it moves), `rgb-led` (`R`, `G`, `B`, `COM`; attribute `common` `anode` or `cathode`; elements 0, 1, 2 are red,
 green, blue, each the junction of an `led`), `buzzer` (`1` minus, `2` plus; a passive piezo disc: 1 kilohm, estimated; view 0 the frequency in Hz and
-view 1 whether it sounds, from the rising edges of the voltage across it)
+view 1 whether it sounds, from the rising edges of the voltage across it), `servo` (`PWM`, `V+`, `GND`; views 0 angle and 1 target in degrees,
+2 powered; its load from `V+` to `GND` is 500 ohm standing and 33.3 ohm turning)
 and `unsupported` are there.
 `arduino-uno-r3` has a card too: what of its ADC is simplified. An Uno's pins also answer to
 `D0` to `D13`, `GND`, `SDA` and `SCL`; the circuit has only the main names.
@@ -685,7 +686,7 @@ timers and 32 controls; parts that are only metal and elements have no such limi
 | buzzer | resistor | times the rising edges; view = frequency and whether it sounds |
 | potentiometer | two resistors, `VCC`–`SIG` and `SIG`–`GND` | changes both when `position` changes |
 | button | switch; `joins` for its paired legs | moves the switch when `pressed` changes; later bounce: seeded edges after a press |
-| servo | supply load | pulse width on the signal pin → target; the horn moves at its rated speed |
+| servo | supply load, two values | pulse width on the signal pin → target; the angle at an instant follows from start, target and time; stall and torque are not modelled; no limit, as nothing warns of too much voltage |
 | HD44780 LCD | supply load, contrast pin | latches on E falling; busy for its command times; view = characters |
 | SPI display | supply load | absorbs clock and data (§4.4); view = framebuffer |
 | DHT22 | none | open drain answer timed by timers; temperature and humidity are controls |

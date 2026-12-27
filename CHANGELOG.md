@@ -32,6 +32,8 @@ file into `tools/check.sh` and `clippy.toml`, and cover every crate;
   and an LED over 20 mA are reported.
 - The parts `pushbutton-6mm` and `pushbutton`: a switch of 0.1 ohm that the control `pressed`
   closes. No contact bounce yet.
+- The part `servo`: the pulses of Arduino's Servo library turn it at 0.1 s per 60 degrees while it has 4 V;
+  angle, target and power as views, and its supply load while it stands and turns.
 - The part `buzzer`: a passive piezo disc of 1 kilohm with its frequency as a view; silent at a steady voltage.
 - The part `rgb-led`: three junctions like those of `led` with a common anode or cathode.
 - The part `slide-switch`: two contacts that break before they make (1 ms), the attribute and control `position`,

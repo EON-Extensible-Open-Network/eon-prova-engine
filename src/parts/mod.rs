@@ -12,6 +12,7 @@ pub(crate) mod led;
 pub(crate) mod potentiometer;
 pub(crate) mod resistor;
 pub(crate) mod rgb_led;
+pub(crate) mod servo;
 pub(crate) mod slide_switch;
 mod uno;
 
@@ -65,6 +66,7 @@ pub fn model_card(kind: &str) -> Option<&'static ModelCard> {
         "rgb-led" => Some(&rgb_led::CARD),
         "pushbutton" | "pushbutton-6mm" => Some(&button::CARD),
         "buzzer" => Some(&buzzer::CARD),
+        "servo" => Some(&servo::CARD),
         "slide-switch" => Some(&slide_switch::CARD),
         "breadboard-half" => Some(&breadboard::HALF_CARD),
         "breadboard-full" => Some(&breadboard::FULL_CARD),
@@ -105,6 +107,7 @@ mod tests {
             "pushbutton-6mm",
             "slide-switch",
             "buzzer",
+            "servo",
             "breadboard-half",
             "breadboard-full",
             "breadboard-mini",
@@ -124,8 +127,9 @@ mod tests {
         assert!(model_card("atmega328p").is_none());
     }
 
-    /// Types that stand everything. There is none yet.
-    const WITHOUT: [&str; 0] = [];
+    /// Types without a limit that the simulation could watch. What a servo does not stand is too much voltage,
+    /// and nothing tells that yet.
+    const WITHOUT: [&str; 1] = ["servo"];
 
     #[test]
     fn every_type_has_its_limits_and_the_part_uses_each_of_them() {
