@@ -207,15 +207,6 @@ impl<'a> Builder<'a> {
         }
     }
 
-    /// What the part stands: any number above 0. [`crate::Simulation::limit`] tells it.
-    pub(crate) fn limit(&mut self, limit: &Limit) -> Result<f64, LoadError> {
-        let least = f64::from_bits(1);
-        let value = self.number(limit.attribute, limit.default, least, f64::MAX)?;
-        let own = self.into.names.limits.entry(self.spec.id.clone());
-        own.or_default().push((limit.attribute, value));
-        Ok(value)
-    }
-
     /// The same, or `None` for this word, which is the default.
     pub fn number_or(
         &mut self,
@@ -230,6 +221,15 @@ impl<'a> Builder<'a> {
             Some(&AttrValue::Number(n)) if (least..=most).contains(&n) => Ok(Some(n)),
             Some(_) => Err(self.wrong(name)),
         }
+    }
+
+    /// What the part stands: any number above 0. [`crate::Simulation::limit`] tells it.
+    pub(crate) fn limit(&mut self, limit: &Limit) -> Result<f64, LoadError> {
+        let least = f64::from_bits(1);
+        let value = self.number(limit.attribute, limit.default, least, f64::MAX)?;
+        let own = self.into.names.limits.entry(self.spec.id.clone());
+        own.or_default().push((limit.attribute, value));
+        Ok(value)
     }
 
     /// One of these words. The first is the default.
