@@ -82,7 +82,10 @@ impl Simulation {
                 return Err(wrong_program(part, ProgramProblem::Two));
             }
         }
-        let mut assembly = Assembly::default();
+        let mut assembly = Assembly {
+            seed: circuit.seed,
+            ..Assembly::default()
+        };
         assembly.netlist.wires.clone_from(&circuit.connections);
         let mut notices = Vec::new();
         for spec in &circuit.parts {

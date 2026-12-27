@@ -40,7 +40,9 @@ file into `tools/check.sh` and `clippy.toml`, and cover every crate;
 - `eon-prova-engine` itself: a circuit of boards with their programs becomes a simulation.
   The first board is the Arduino Uno R3 with its serial monitor, reset button and the LED
   beside pin 13. Serial bytes go over the pins bit by bit, in both directions.
-- Diagnostics for a first use of the ADC, SPI or the two-wire bus, which are not simulated yet, and for an
+- `analogRead`: the ADC of the Uno converts the voltages of A0 to A5, sampled at the instant of the datasheet, against
+  AVCC, 1.1 V or the AREF pin. A pin that nothing drives reads noise, the same in every run of a seed.
+- Diagnostics for a first use of SPI, the two-wire bus or a trigger of the ADC, which are not simulated yet, and for an
   undefined instruction (`BadOpcode`).
 - `eon-prova-analog`: static circuits of resistors, switches, diodes, LEDs, Zener diodes and sources, solved as a pure
   function with the same bits everywhere; checked against 60-digit arithmetic and ngspice. The kernel uses it for its islands.

@@ -4,6 +4,7 @@
 //! From a part of the project to parts of the kernel (docs/architecture.md, sections 4.5 and 5.1).
 
 use crate::atmega328p::{Atmega328p, EEPROM_BYTES, FLASH_BYTES};
+use crate::noise::Noise;
 use crate::parts::{breadboard, button, led, resistor};
 use crate::{uno, AttrValue, LoadError, Notice, PartSpec, ProgramProblem};
 use eon_prova_firmware::{Image, Target};
@@ -107,6 +108,8 @@ pub(crate) struct Assembly {
     pub names: Names,
     pub notices: Vec<Notice>,
     pub cores: usize,
+    /// Of the project.
+    pub seed: u64,
 }
 
 /// Builds one part of the project out of parts of the kernel. A part of these with the name `""` has the id
@@ -337,7 +340,8 @@ impl<'a> Builder<'a> {
             let words = bytes.as_chunks().0.iter();
             flash = words.map(|&word| u16::from_le_bytes(word)).collect();
         }
-        let chip = Atmega328p::new(&flash, eeprom, hz as u32, freq);
+        let noise = Noise::new(self.into.seed, &format!("{}/adc", self.inner(name)));
+        let chip = Atmega328p::new(&flash, eeprom, hz as u32, freq, noise);
         let part = eon_prova_kernel::PartSpec::core(&self.inner(name), Box::new(chip));
         self.into.cores += 1;
         // The absolute maximum of one I/O pin (datasheet, "Absolute Maximum Ratings").

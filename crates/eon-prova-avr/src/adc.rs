@@ -32,6 +32,17 @@ pub enum AdcInput {
     Temperature,
 }
 
+impl AdcInput {
+    /// Volts of what is inside the chip; `None` for channels.
+    pub fn inner_volts(self) -> Option<f64> {
+        match self {
+            AdcInput::Constant { millivolts } => Some(f64::from(millivolts) / 1000.0),
+            AdcInput::Temperature => Some(TEMPERATURE_VOLTS),
+            AdcInput::SingleEnded(_) | AdcInput::Differential { .. } => None,
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug)]
 pub struct AdcConfig {
     pub admux: u16,
@@ -263,8 +274,7 @@ impl Adc {
                 negative,
                 gain,
             } => f64::from(gain) * (channel(positive) - channel(negative)),
-            AdcInput::Constant { millivolts } => f64::from(millivolts) / 1000.0,
-            AdcInput::Temperature => TEMPERATURE_VOLTS,
+            AdcInput::Constant { .. } | AdcInput::Temperature => input.inner_volts().unwrap_or(0.0),
         };
         Adc::code(volts, self.reference_volts(cpu))
     }

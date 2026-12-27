@@ -10,6 +10,7 @@
     reason = "these are tests, also outside the test functions"
 )]
 
+mod adc;
 mod button;
 mod conflict;
 mod diagnostics;

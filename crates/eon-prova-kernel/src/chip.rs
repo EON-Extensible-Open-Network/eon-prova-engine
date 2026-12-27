@@ -33,6 +33,11 @@ pub trait Core: Send {
     /// the chip has made itself is reported as well.
     fn input(&mut self, at: SimTime, pins: &[(PinIx, Level)]);
 
+    /// The answer to [`CoreOutput::Sample`], before a [`Core::input`] of the same instant: the volts of the pin
+    /// above the ground pin of the chip just before `at`. `None`: nothing holds its net. As for `input`, the
+    /// next action is later than `at`.
+    fn sampled(&mut self, _at: SimTime, _ticket: u16, _volts: Option<f64>) {}
+
     /// The voltage between the supply and the ground pin; 0 without a supply. Called once before anything
     /// else; a later version of the kernel will call it on every change.
     fn supply(&mut self, _at: SimTime, _volts: f64) {}
@@ -54,6 +59,13 @@ pub enum CoreOutput {
         at: SimTime,
         pin: PinIx,
         drive: Drive,
+    },
+    /// Asks for the voltage of the pin at `at`; [`Core::sampled`] brings it, with the same `ticket`. A second
+    /// one with this time and ticket replaces the first.
+    Sample {
+        at: SimTime,
+        pin: PinIx,
+        ticket: u16,
     },
     /// The length of a bit of this serial port, for a serial monitor that is set to "auto"
     /// ([`crate::BaudLink`]) and for nothing else.

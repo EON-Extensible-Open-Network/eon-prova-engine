@@ -52,10 +52,12 @@ pub(crate) struct Group {
     pub closed_at: SimTime,
     /// An island without a solution holds the group at that time for ever.
     pub failed: Option<(SimTime, Fault)>,
-    /// Slots: the pins; then [`MAX_TIMERS`] timers per behaviour; the inputs; the start; the elements.
+    /// Slots: the pins; then [`MAX_TIMERS`] timers per behaviour; the inputs; the start; the samples; the elements.
     pub queue: Queue,
     pub inputs: BTreeMap<(SimTime, u32, u8), ControlValue>,
-    /// Changes of pins that chips have announced and that are still to come.
+    /// Voltages that chips have asked for: when, the chip and its ticket; and the pin.
+    pub samples: BTreeMap<(SimTime, u32, u16), u32>,
+    /// Changes of pins and samples that chips have announced and that are still to come.
     pub planned: usize,
     pub most_planned: usize,
     pub log: Vec<Entry>,
@@ -255,6 +257,7 @@ pub(crate) struct Scratch {
     woken: Vec<u32>,
     arrived: Vec<Arrived>,
     levels: Vec<(u32, PinIx, Level)>,
+    sampled: Vec<(u32, u16, Option<f64>)>,
     one_chip: Vec<(PinIx, Level)>,
     out: Vec<CoreOutput>,
 }
@@ -332,6 +335,7 @@ impl Group {
         // Not before the start of the action, whatever part of the run that was.
         let time = |o: &CoreOutput| match *o {
             CoreOutput::Drive { at, .. }
+            | CoreOutput::Sample { at, .. }
             | CoreOutput::Baud { at, .. }
             | CoreOutput::Note { at, .. } => at,
         };
@@ -397,6 +401,29 @@ impl Group {
                     return Err(Contract::TooManyOutputs);
                 }
             }
+            CoreOutput::Sample { at, pin, ticket } => {
+                let Part {
+                    first_pin, pins, ..
+                } = self.parts[part as usize];
+                if pin.0 >= pins {
+                    return Err(Contract::UnknownPin);
+                }
+                if at == SimTime::NEVER {
+                    return Ok(());
+                }
+                let slot = first_pin + u32::from(pin.0);
+                if self
+                    .samples
+                    .insert((at, chip as u32, ticket), slot)
+                    .is_none()
+                {
+                    self.planned += 1;
+                }
+                self.plan_samples();
+                if self.planned > self.most_planned {
+                    return Err(Contract::TooManyOutputs);
+                }
+            }
             CoreOutput::Baud { at, uart, bit } => {
                 for i in 0..self.bauds.len() {
                     let baud = &self.bauds[i];
@@ -434,6 +461,30 @@ impl Group {
         self.queue.set(self.inputs_slot(), next);
     }
 
+    fn plan_samples(&mut self) {
+        let next = self.samples.keys().next().map_or(SimTime::NEVER, |k| k.0);
+        self.queue.set(self.samples_slot(), next);
+    }
+
+    fn samples_slot(&self) -> u32 {
+        self.inputs_slot() + 2
+    }
+
+    /// Volts of a pin above the ground of its part, as they were solved last; `None`: its net floats.
+    fn volts_on(&self, slot: u32) -> Option<f64> {
+        let pin = &self.pins[slot as usize];
+        let net = pin.net.map(|net| &self.nets[net as usize]);
+        let volts = match net {
+            Some(net) if net.floats => return None,
+            Some(net) => net.island.map_or(pin.seen, |(island, n)| {
+                self.islands[island as usize].net(n as usize).0
+            }),
+            None => pin.seen,
+        };
+        let ground = self.parts[pin.part as usize].rails.branch(Drive::low(1.0));
+        Some(volts - ground.volts)
+    }
+
     fn timers(&self) -> u32 {
         self.pins.len() as u32
     }
@@ -447,7 +498,7 @@ impl Group {
     }
 
     fn elements_slot(&self) -> u32 {
-        self.inputs_slot() + 2
+        self.inputs_slot() + 3
     }
 
     /// The first instant, at time 0: every net is solved and every part is called.
@@ -518,8 +569,17 @@ impl Group {
                 self.cause(part, |c| c.controls |= 1 << control);
             }
             self.plan_inputs();
-        } else if slot > inputs + 1 {
-            let element = &self.elements[(slot - inputs - 2) as usize];
+        } else if slot == self.samples_slot() {
+            // Nothing is solved yet: these are the voltages just before `t`.
+            while let Some(entry) = self.samples.first_entry().filter(|e| e.key().0 <= t) {
+                let ((_, chip, ticket), pin) = entry.remove_entry();
+                self.planned -= 1;
+                let volts = self.volts_on(pin);
+                self.scratch.sampled.push((chip, ticket, volts));
+            }
+            self.plan_samples();
+        } else if slot >= self.elements_slot() {
+            let element = &self.elements[(slot - self.elements_slot()) as usize];
             let input = input_from(&element.what, element.planned);
             if let (Some(place), Some(input)) = (element.place, input) {
                 let island = element.island;
@@ -1055,6 +1115,15 @@ impl Group {
     }
 
     fn tell_chips(&mut self, t: SimTime, cores: &mut [Box<dyn Core>]) {
+        for i in 0..self.scratch.sampled.len() {
+            let (chip, ticket, volts) = self.scratch.sampled[i];
+            let chip = chip as usize;
+            if self.chips[chip].fault.is_none() {
+                cores[chip].sampled(t, ticket, volts);
+                self.told(t, chip, &*cores[chip]);
+            }
+        }
+        self.scratch.sampled.clear();
         let mut levels = take(&mut self.scratch.levels);
         levels.sort_unstable_by_key(|l| (l.0, l.1));
         for changes in levels.chunk_by(|a, b| a.0 == b.0) {
@@ -1066,14 +1135,19 @@ impl Group {
             pins.clear();
             pins.extend(changes.iter().map(|&(_, pin, level)| (pin, level)));
             cores[chip].input(t, pins);
-            let next = cores[chip].next_at();
-            self.chips[chip].next = next;
-            if next <= t {
-                self.fail(chip, t.after(Span::from_ps(1)), Ok(Contract::ActsTooEarly));
-            }
+            self.told(t, chip, &*cores[chip]);
         }
         levels.clear();
         self.scratch.levels = levels;
+    }
+
+    /// A chip has heard of something at `t`: it may do something else next now, but not at `t`.
+    fn told(&mut self, t: SimTime, chip: usize, core: &dyn Core) {
+        let next = core.next_at();
+        self.chips[chip].next = next;
+        if next <= t {
+            self.fail(chip, t.after(Span::from_ps(1)), Ok(Contract::ActsTooEarly));
+        }
     }
 
     fn react(&mut self, t: SimTime, part: u32) {

@@ -962,6 +962,7 @@ impl Building {
             failed: None,
             queue: Queue::default(),
             inputs: BTreeMap::new(),
+            samples: BTreeMap::new(),
             planned: 0,
             most_planned: limits.planned_changes,
             log: Vec::new(),

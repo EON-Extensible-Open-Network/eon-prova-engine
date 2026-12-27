@@ -57,19 +57,16 @@ fn again(mut simulation: Simulation) -> (&'static str, u64, Vec<u16>, Vec<f64>) 
 }
 
 #[test]
-fn the_analog_converter_is_told_once_with_its_pin() {
-    let source = "ldi r16, 0x43 ; AVCC, channel 3
-        sts 0x7c, r16
-        ldi r16, 0xc0 ; on, and start
+fn a_trigger_of_the_analog_converter_that_is_not_simulated_is_told_once() {
+    let source = "ldi r16, 0x03 ; compare match A of timer 0
+        sts 0x7b, r16
+        ldi r16, 0xa0 ; on, and started by the trigger
 loop:   sts 0x7a, r16
         rjmp loop";
     assert_eq!(
         told_once(source),
-        (Diagnostic::ADC_NOT_SIMULATED, 14, vec![11], vec![])
+        (Diagnostic::ADC_NOT_SIMULATED, 14, vec![], vec![])
     );
-    // The temperature is no pin.
-    let source = "ldi r16, 0xc8\n sts 0x7c, r16\n ldi r16, 0xc0\n sts 0x7a, r16\nloop: rjmp loop";
-    assert_eq!(told_once(source).2, Vec::<u16>::new());
 }
 
 #[test]

@@ -36,6 +36,7 @@ mod atmega328p;
 mod circuit;
 mod library;
 mod meters;
+mod noise;
 mod parts;
 mod simulation;
 mod uart;

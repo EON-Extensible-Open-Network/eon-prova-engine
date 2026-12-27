@@ -8,8 +8,9 @@
 //! are not in the event queue of the emulator, which looks at its events when an instruction is over: a bit
 //! would come up to four cycles late, and one that is received would be looked at too late.
 
+use crate::noise::Noise;
 use crate::uart::{Format, Frame, Heard, Parity, Receiver, Sender};
-use eon_prova_avr::{AdcInput, Arrived, Avr, Output, Signal};
+use eon_prova_avr::{Adc, AdcInput, AdcReference, Arrived, Avr, Output, Signal};
 use eon_prova_kernel::{
     Core, CoreOutput, Diagnostic, Drive, Level, Of, PinIx, PinRole, PinSpec, Sense, Severity, Stop,
     Work,
@@ -28,6 +29,7 @@ const IO: usize = 22;
 const RXD: usize = 14;
 const TXD: usize = 15;
 const RESET: usize = IO;
+const AREF: usize = IO + 4;
 
 /// Typical for the chip at 5 V (docs/architecture.md, section 2.1).
 const OUTPUT: f64 = 1.0 / 25.0;
@@ -42,6 +44,7 @@ const TOLD_ADC: u8 = 1;
 const TOLD_SPI: u8 = 2;
 const TOLD_TWI: u8 = 4;
 const TOLD_OPCODE: u8 = 8;
+const TOLD_AREF: u8 = 16;
 
 /// SS, MOSI, MISO and SCK; SDA and SCL; and the first pin of port C, as numbers in [`Core::pins`].
 const SPI_PINS: [u16; 4] = [2, 3, 4, 5];
@@ -90,9 +93,9 @@ fn pins() -> Vec<PinSpec> {
         pin("RESET".into(), PinRole::Io, sense),
         pin("VCC".into(), PinRole::Supply, None),
         pin("GND".into(), PinRole::Ground, None),
-        // Of the converter, which has no voltages yet.
+        // The Uno joins it to VCC, and the converter takes that for it.
         pin("AVCC".into(), PinRole::Observer, None),
-        pin("AREF".into(), PinRole::Observer, None),
+        pin("AREF".into(), PinRole::Io, None),
     ]);
     pins
 }
@@ -255,6 +258,19 @@ impl Serial {
     }
 }
 
+/// A conversion of the ADC that waits for voltages.
+#[derive(Clone, Copy, Debug)]
+struct Reading {
+    /// Of the sample of the input. The next one is of AREF.
+    ticket: u16,
+    /// When the chip holds the input.
+    cycle: u64,
+    channel: Option<u8>,
+    /// Volts, `None` until they are known.
+    input: Option<f64>,
+    reference: Option<f64>,
+}
+
 /// The chip with its program.
 #[derive(Clone)]
 pub(crate) struct Atmega328p {
@@ -276,11 +292,19 @@ pub(crate) struct Atmega328p {
     /// Kept through a reset: see [`TOLD_ADC`].
     told: u8,
     outputs: Vec<Output>,
+    /// Between its supply and its ground pin.
+    volts: f64,
+    reading: Option<Reading>,
+    ticket: u16,
+    /// What an analog pin reads that nothing drives.
+    noise: Noise,
+    /// AREF was the reference and nothing holds it. Said at the next action.
+    no_reference: bool,
 }
 
 impl Atmega328p {
     /// `flash` in words. `hz` is the frequency on the crystal, `freq` the one it really has.
-    pub fn new(flash: &[u16], eeprom: &[u8], hz: u32, freq: Freq) -> Atmega328p {
+    pub fn new(flash: &[u16], eeprom: &[u8], hz: u32, freq: Freq, noise: Noise) -> Atmega328p {
         let mut avr = Avr::atmega328p(flash, hz);
         if let Some(own) = &mut avr.eeprom {
             for (byte, &value) in own.memory.iter_mut().zip(eeprom) {
@@ -301,6 +325,85 @@ impl Atmega328p {
             announced: None,
             told: 0,
             outputs: Vec::new(),
+            volts: 0.0,
+            reading: None,
+            ticket: 0,
+            noise,
+            no_reference: false,
+        }
+    }
+
+    /// A conversion begins (datasheet, 23.4 to 23.7). What is inside the chip is known; for the rest the
+    /// kernel is asked at the instant at which the chip holds its input.
+    fn convert(&mut self, now: u64, input: AdcInput, out: &mut Vec<CoreOutput>) {
+        let Some(adc) = &self.avr.adc else { return };
+        let reference = match adc.reference(&self.avr.cpu) {
+            AdcReference::Aref => None,
+            AdcReference::Internal1V1 => Some(1.1),
+            AdcReference::Internal2V56 => Some(2.56),
+            AdcReference::Avcc | AdcReference::Reserved => Some(self.volts),
+        };
+        let cycle = adc.sample_at().unwrap_or(now);
+        let channel = match input {
+            AdcInput::SingleEnded(channel @ 0..=5) => Some(channel),
+            _ => None,
+        };
+        // ADC6 and ADC7 have no pin on the chip of an Uno: nothing drives them.
+        let input = input.inner_volts();
+        let input = input.or_else(|| channel.is_none().then(|| self.floating()));
+        self.reading = Some(Reading {
+            ticket: 0,
+            cycle,
+            channel,
+            input,
+            reference,
+        });
+        self.ask(now, out);
+    }
+
+    fn floating(&mut self) -> f64 {
+        self.noise.fraction() * self.volts
+    }
+
+    /// Asks for the voltages that are missing; what was asked before counts no more.
+    fn ask(&mut self, now: u64, out: &mut Vec<CoreOutput>) {
+        self.ticket = self.ticket.wrapping_add(2);
+        let ticket = self.ticket;
+        let Some(reading) = &mut self.reading else {
+            return;
+        };
+        reading.ticket = ticket;
+        let Reading {
+            cycle,
+            channel,
+            input,
+            reference,
+            ..
+        } = *reading;
+        let at = self.at(cycle.max(now));
+        if let (None, Some(channel)) = (input, channel) {
+            let pin = PinIx(ADC0 + u16::from(channel));
+            out.push(CoreOutput::Sample { at, pin, ticket });
+        }
+        if reference.is_none() {
+            let (pin, ticket) = (PinIx(AREF as u16), ticket.wrapping_add(1));
+            out.push(CoreOutput::Sample { at, pin, ticket });
+        }
+        self.answer();
+    }
+
+    fn answer(&mut self) {
+        let Some(Reading {
+            input: Some(input),
+            reference: Some(reference),
+            ..
+        }) = self.reading
+        else {
+            return;
+        };
+        self.reading = None;
+        if let Some(adc) = &mut self.avr.adc {
+            adc.answer(&mut self.avr.cpu, Adc::code(input, reference));
         }
     }
 
@@ -380,24 +483,12 @@ impl Atmega328p {
                 }
                 Signal::ClockPrescaler(divider) => {
                     self.cycles.change(cycle, divider);
+                    self.ask(cycle, out);
                     self.announce(at, out);
                 }
-                // The converter, the two-wire bus and SPI are not on the pins yet. The emulator goes on
+                Signal::AdcStarted(input) => self.convert(cycle, input, out),
+                // The other triggers of the converter, the two-wire bus and SPI are not on the pins yet. The emulator goes on
                 // without an answer: 0 V, nobody there, zeros. A person is told once.
-                Signal::AdcStarted(input) => {
-                    let pins = match input {
-                        AdcInput::SingleEnded(channel @ 0..=5) => vec![ADC0 + u16::from(channel)],
-                        _ => Vec::new(),
-                    };
-                    self.tell(
-                        TOLD_ADC,
-                        at,
-                        Diagnostic::ADC_NOT_SIMULATED,
-                        pins,
-                        vec![],
-                        out,
-                    );
-                }
                 Signal::AdcTrigger(_) => {
                     let code = Diagnostic::ADC_NOT_SIMULATED;
                     self.tell(TOLD_ADC, at, code, vec![], vec![], out);
@@ -565,6 +656,7 @@ impl Atmega328p {
         self.cycles = Cycles::from_tick(tick);
         self.ports = [(0, 0); 3];
         self.serial = Serial::default();
+        self.reading = None;
     }
 }
 
@@ -585,6 +677,10 @@ impl Core for Atmega328p {
     fn run(&mut self, limit: SimTime, work: &mut Work, out: &mut Vec<CoreOutput>) -> Stop {
         // The first cycle that is later than the limit.
         let after = self.clock.edge_at_or_after(limit.after(Span::from_ps(1)));
+        if std::mem::take(&mut self.no_reference) {
+            let (code, pins) = (Diagnostic::FLOATING_INPUT, vec![AREF as u16]);
+            self.tell(TOLD_AREF, self.next_at(), code, pins, vec![], out);
+        }
         while self.next_at() <= limit {
             if work.is_empty() {
                 return Stop::Budget;
@@ -649,7 +745,23 @@ impl Core for Atmega328p {
         }
     }
 
+    fn sampled(&mut self, _at: SimTime, ticket: u16, volts: Option<f64>) {
+        let Some(mut reading) = self.reading else {
+            return;
+        };
+        if ticket == reading.ticket {
+            reading.input = Some(volts.unwrap_or_else(|| self.floating()));
+        } else if ticket == reading.ticket.wrapping_add(1) {
+            // The reference input is a resistor of 32 kilohm to ground (datasheet, 28.8): 0 V.
+            reading.reference = Some(volts.unwrap_or(0.0));
+            self.no_reference |= volts.is_none();
+        }
+        self.reading = Some(reading);
+        self.answer();
+    }
+
     fn supply(&mut self, _at: SimTime, volts: f64) {
+        self.volts = volts;
         if volts < LEAST_VOLTS {
             self.state = State::Off;
         }
@@ -671,7 +783,13 @@ mod tests {
             (1.7, SimTime::NEVER),
             (3.3, SimTime::ZERO),
         ] {
-            let mut chip = Atmega328p::new(&[], &[], 16_000_000, Freq::hz(16_000_000).unwrap());
+            let mut chip = Atmega328p::new(
+                &[],
+                &[],
+                16_000_000,
+                Freq::hz(16_000_000).unwrap(),
+                Noise::new(0, ""),
+            );
             chip.supply(SimTime::ZERO, volts);
             assert_eq!(chip.next_at(), next);
         }

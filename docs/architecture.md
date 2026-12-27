@@ -108,7 +108,7 @@ Strong, weak and pull are just conductances; any mix of them has a voltage and a
 - **Conflict or short:** solved like everything else. A current above the pin's absolute maximum raises `PinOverCurrent`. The level follows from the
   voltage; between the thresholds the last level holds.
 - **Floating input:** no conducting path to any source. The level **holds** (the charge on the gate) and `FloatingInput` is raised once if the net has
-  other parts on it (the button without a resistor). A seeded noise mode is a later option. An ADC reading a floating pin gets seeded noise. A third logic
+  other parts on it (the button without a resistor). A seeded noise mode is a later option. An ADC reading a floating pin gets seeded noise: each conversion an independent voltage between ground and supply, all equally likely (estimated; a real pin wanders with the hum around it). A third logic
   value `X` is rejected: a CPU register cannot hold it.
 - **Over-voltage:** solve without clamp diodes; only if a pin leaves the supply range by more than 0.3 V add its two clamp diodes and solve again, and
   raise `PinOverVoltage`. So the usual case pays nothing.
@@ -299,7 +299,7 @@ pub trait Core {
     fn run(&mut self, limit: SimTime, work: &mut Work, out: &mut Vec<CoreOutput>) -> Stop;
     /// These pins have this level from `at` on. Only called when next_at() > at.
     fn input(&mut self, at: SimTime, pins: &[(PinIx, Level)]);
-    fn sampled(&mut self, ticket: u16, volts: f64, reference: f64);
+    fn sampled(&mut self, at: SimTime, ticket: u16, volts: Option<f64>);   // above its ground; None: the net floats
     fn supply(&mut self, at: SimTime, volts: f64);
     fn reset(&mut self, at: SimTime, kind: Reset);
     fn boxed_clone(&self) -> Option<Box<dyn Core>>;  // None: this core cannot be copied
@@ -411,7 +411,7 @@ test from the datasheet. **Fixed: D6, D9, D12 to D17. Open: D1 to D3, D5, D7, D1
 | D5 | `FMULSU` sets Z inverted (`0xffff & R ? 2 : 0`) | rare, wrong |
 | D6 | a timer clocked from T0/T1 whose own output drives that pin recursed until the stack overflowed | **fixed** in the port: the edges wait in a bounded queue (`ClockEdge` in `gpio.rs`); `self_clock` in `tests/fuzz` runs it |
 | D7 | interrupt entry costs 2 cycles, the datasheet says at least 4 | timing |
-| D8 | the ADC reads at the start of a conversion, the chip samples 1.5 ADC clocks later (13.5 for the first) | ripple is sampled at the wrong phase. `channel_values` are still read as avr8js does; `Adc::sample_at` gives the right cycle, for a host that answers then |
+| D8 | the ADC reads at the start of a conversion, the chip samples 1.5 ADC clocks later (13.5 for the first) | ripple is sampled at the wrong phase. **Fixed** for boards: the chip asks for the voltage at `Adc::sample_at` and answers then. `channel_values`, which only the tests of the crate use, are still read as avr8js does |
 | D9 | UDR has no buffer: "empty" comes when the byte is out; every write is sent, also with TXEN off | **fixed**, as `oracle/patches/D09-*` does in avr8js; a buffer in front of the shift register, writes while UDRE is clear and with TXEN off ignored, pending bytes finished (DS 19.6, 19.10.1) |
 | D10 | a timer edge is stamped with the end of the instruction | up to 3 cycles of jitter at prescaler 1 |
 | D11 | an output that is shorted still reads its own value | conflicts invisible to the sketch |
@@ -886,7 +886,7 @@ has the Turkish and English text. It is raised once per cause.
 | `NotPowered`, `GroundsNotWired` | warning | a chip without supply; two boards without a common wire |
 | `StackIntoRegisters`, `WildStore` | warning | runaway firmware: SP below RAM, a store past RAM |
 | `BadOpcode` | warning | the first undefined instruction (BREAK is one of the chip's); values: flash address in bytes, word |
-| `AdcNotSimulated`, `SpiNotSimulated`, `TwiNotSimulated` | warning | the first use of a unit that is not simulated yet; pins: the channel's, if it is a pin; the four of SPI; SDA and SCL |
+| `AdcNotSimulated`, `SpiNotSimulated`, `TwiNotSimulated` | warning | the first use of a unit that is not simulated yet; of the ADC only its triggers other than the free running mode, without pins; the four pins of SPI; SDA and SCL |
 
 *As built:* `PinOverCurrent` is looked for when an island is solved and when a pin wired straight to a fixed voltage
 changes. `LedOverCurrent`, `PinOverCurrent`, `OutputConflict` and `ReversedPart` are what circuits with parts raise.
