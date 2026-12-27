@@ -9,7 +9,7 @@ use crate::run;
 use eon_prova_engine::{Circuit, Diagnostic, PartSpec, PinRef, Simulation};
 
 /// Converts again and again with this ADMUX and ADCSRA; `first` runs once.
-fn converting(first: &str, admux: u8, adcsra: u8) -> String {
+pub(crate) fn converting(first: &str, admux: u8, adcsra: u8) -> String {
     format!(
         "ldi r16, 0xff\n out 0x0a, r16\n ldi r16, 3\n out 0x04, r16\n {first}
         ldi r16, {admux}\n sts 0x7c, r16
@@ -33,7 +33,7 @@ fn circuit(program: &str, parts: &[(&str, f64)], wires: &[&str]) -> Circuit {
     }
 }
 
-fn result(simulation: &Simulation) -> u16 {
+pub(crate) fn result(simulation: &Simulation) -> u16 {
     let bit = |pin: u16| {
         let pin = PinRef::new("uno", &pin.to_string());
         u16::from(simulation.pin(&pin).unwrap().volts > 2.5)

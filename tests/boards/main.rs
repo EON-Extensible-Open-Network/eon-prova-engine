@@ -18,6 +18,7 @@ mod golden;
 mod load;
 mod meters;
 mod parts;
+mod potentiometer;
 mod programs;
 mod same;
 mod uart;

@@ -32,6 +32,8 @@ file into `tools/check.sh` and `clippy.toml`, and cover every crate;
   and an LED over 20 mA are reported.
 - The parts `pushbutton-6mm` and `pushbutton`: a switch of 0.1 ohm that the control `pressed`
   closes. No contact bounce yet.
+- The parts `potentiometer` and `slide-potentiometer`: two resistors, 1 ohm left at each end, and a control `position`
+  that moves the wiper while the program runs. The Uno has a model card too, which names what the ADC simplifies.
 - Two outputs that drive against each other are reported with both pins (`OutputConflict`).
 - Meters for a whole circuit, when asked for: for each wired header pin, rail and element the volts and amperes,
   charge and energy, lowest and highest, the rhythm (period, time on) and a curve, added up in simulated time at

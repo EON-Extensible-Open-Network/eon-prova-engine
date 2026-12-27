@@ -2,13 +2,15 @@
 // SPDX-FileCopyrightText: 2026 EON contributors
 
 //! The parts that are not boards, one module each with its model card (docs/architecture.md, sections 5.1
-//! and 5.3). Each is metal and elements of the kernel; only the button has a behaviour, which moves its
-//! switch.
+//! and 5.3). Each is metal and elements of the kernel; only the button and the potentiometers have a behaviour,
+//! which moves the switch or the wiper. `uno` is only a card: the board is built in `src/uno.rs`.
 
 pub(crate) mod breadboard;
 pub(crate) mod button;
 pub(crate) mod led;
+pub(crate) mod potentiometer;
 pub(crate) mod resistor;
+mod uno;
 
 /// What a model is and how far it is to be believed. A window shows it.
 #[derive(Debug)]
@@ -34,9 +36,11 @@ pub enum Validation {
     },
 }
 
-/// The card of a part type; `None` for boards, chips and types that are not built in.
+/// The card of a part type; `None` for bare chips and types that are not built in.
 pub fn model_card(kind: &str) -> Option<&'static ModelCard> {
     match kind {
+        "arduino-uno-r3" => Some(&uno::CARD),
+        "potentiometer" | "slide-potentiometer" => Some(&potentiometer::CARD),
         "resistor" => Some(&resistor::CARD),
         "led" => Some(&led::CARD),
         "pushbutton" | "pushbutton-6mm" => Some(&button::CARD),
@@ -54,6 +58,9 @@ mod tests {
     #[test]
     fn every_part_has_a_card_with_a_source_for_each_number() {
         for kind in [
+            "arduino-uno-r3",
+            "potentiometer",
+            "slide-potentiometer",
             "resistor",
             "led",
             "pushbutton",
@@ -74,6 +81,6 @@ mod tests {
             assert!(!card.parameters.is_empty(), "{kind}");
             assert!(card.parameters.iter().all(|p| !p.2.is_empty()), "{kind}");
         }
-        assert!(model_card("arduino-uno-r3").is_none());
+        assert!(model_card("atmega328p").is_none());
     }
 }
