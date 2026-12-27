@@ -423,7 +423,7 @@ test from the datasheet. **Fixed: D6, D9, D12 to D17. Open: D1 to D3, D5, D7, D1
 | D17 | a compare value written in a PWM mode was never used after a change to CTC or normal mode | **fixed**, as `oracle/patches/D17-*` does in avr8js (DS 14.5) |
 
 **Found later by a review against the data sheets, and open.** avr8js does the same wherever this was looked up (all of F1 to F23; later ones where found).
-Each has an ignored test in `crates/eon-prova-avr/tests/review.rs` that fails on purpose (F18 to F22 and F24 are fixed, as D9 and D13 to D17; F5 to F7 as `oracle/patches/D18-*` does in avr8js).
+Each has an ignored test in `crates/eon-prova-avr/tests/review.rs` that fails on purpose (F18 to F22 and F24 are fixed, as D9 and D13 to D17; F5 to F7 as `oracle/patches/D18-*` and F65 as `D19-*` do in avr8js).
 
 | | What happens | Ignored test |
 |---|---|---|
@@ -485,7 +485,7 @@ Each has an ignored test in `crates/eon-prova-avr/tests/review.rs` that fails on
 | F62 | the handler clears the USI flags | `serving_the_usi_overflow_interrupt_leaves_its_flag` |
 | F63 | `USIDC` looks at `PB7` | `usidc_shows_that_somebody_holds_the_data_line` |
 | F64 | first values of `TWCR`, `TWDR`, `TWAR` | `registers_begin_with_their_initial_values` |
-| F65 | a one written to `ADIF` does not clear it, a zero does | `writing_a_one_to_adif_clears_it` |
+| F65 | a one written to `ADIF` left it set and a zero cleared it. **Fixed** | `writing_a_one_to_adif_clears_it` |
 
 **Order within one cycle.** Events due in the same cycle run timers first, by number, then the others, newest first. On an ATtiny85 `OC0B` and `OC1A`
 can both drive `PB1` in one cycle, and this order leaves another last level than avr8js' order: 23 of 4000 random register-write runs differ, all on the

@@ -56,3 +56,5 @@ file into `tools/check.sh` and `clippy.toml`, and cover every crate;
 - A compare value written in a PWM mode counts after a change to CTC or normal mode (D17).
 - ADC: the free running mode; a running conversion cannot be taken back, ends when the converter is switched off,
   and does not replace a result of which half has been read (D4 in part, F5, F6, F7).
+- ADC: writing a one to `ADIF` clears it and a zero leaves it, so a program that polls the flag no longer reads the
+  result of the conversion before.

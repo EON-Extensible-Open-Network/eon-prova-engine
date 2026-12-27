@@ -156,3 +156,51 @@ wait:       lds r17, 0x7a\n sbrc r17, 6\n rjmp wait
         assert_eq!(read(&circuit), (expected, vec![]), "{loops}");
     }
 }
+
+/// As every course on the registers does it: start, wait for ADIF, clear it with a one, read. The high bits
+/// of A0 come on the pins 0 to 7 and those of A1 on 8 to 13.
+#[test]
+fn a_program_that_polls_adif_reads_two_voltages_one_after_the_other() {
+    let read = |channel: u8, port: &str| {
+        format!(
+            "ldi r16, {}\n sts 0x7c, r16
+            lds r16, 0x7a\n ori r16, 0x40\n sts 0x7a, r16
+wait{channel}: lds r17, 0x7a\n sbrs r17, 4\n rjmp wait{channel}
+            lds r16, 0x7a\n ori r16, 0x10\n sts 0x7a, r16
+            lds r18, 0x79\n {port}\n",
+            0x60 | channel // AVCC, the result at the left
+        )
+    };
+    let program = format!(
+        "ldi r16, 0xff\n out 0x0a, r16\n out 0x04, r16\n ldi r16, 0x84\n sts 0x7a, r16
+loop: {}{}rjmp loop",
+        read(0, "out 0x0b, r18"),
+        read(1, "lsr r18\n lsr r18\n out 0x05, r18")
+    );
+    let wires = [
+        "uno:A0 uno:3.3V",
+        "uno:A1 a:2",
+        "a:1 uno:5V",
+        "b:1 a:2",
+        "b:2 uno:GND.1",
+    ];
+    let circuit = circuit(&program, &[("a", 3e3), ("b", 1e3)], &wires);
+    let (mut simulation, _) = Simulation::new(&circuit, &library(), &options()).unwrap();
+    run(&mut simulation, us(1000));
+    let bits = |pins: std::ops::Range<u32>| {
+        let high = |pin: &u32| {
+            let pin = PinRef::new("uno", &pin.to_string());
+            simulation.pin(&pin).unwrap().volts > 2.5
+        };
+        let first = pins.start;
+        pins.filter(high)
+            .fold(0, |all, pin| all | 1 << (pin - first))
+    };
+    // 3.3 V of 5 V are 675 of 1024, 1.25 V are 255 or 256.
+    assert_eq!(bits(0..8), 675 >> 2);
+    assert!(
+        [255 >> 4, 256 >> 4].contains(&bits(8..14)),
+        "{}",
+        bits(8..14)
+    );
+}

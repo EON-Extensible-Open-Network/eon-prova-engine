@@ -1205,12 +1205,27 @@ fn another_trigger_of_the_adc_is_told_and_starts_nothing() {
 
 /// DS 23.9.2, ADIF: "Alternatively, ADIF is cleared by writing a logical one to the flag."
 #[test]
-#[ignore = "F65: known deviation"]
 fn writing_a_one_to_adif_clears_it() {
     let mut avr = chip();
     avr.write_data(ADCSRA, 0xc7);
     run(&mut avr, 5000);
     assert_eq!(data(&avr, ADCSRA) & 0x10, 0x10);
+    avr.write_data(ADCSRA, 0x87);
+    assert_eq!(data(&avr, ADCSRA) & 0x10, 0x10);
     avr.write_data(ADCSRA, 0xd7);
     assert_eq!(data(&avr, ADCSRA) & 0x10, 0);
+}
+
+/// DS 23.9.2, ADIF: "Beware that if doing a read-modify-write on ADCSRA, a pending interrupt can be disabled."
+#[test]
+fn a_one_to_adif_takes_back_the_interrupt_that_waits() {
+    for (value, comes) in [(0x9f, false), (0x8f, true)] {
+        let mut avr = chip();
+        avr.write_data(ADCSRA, 0xcf);
+        run(&mut avr, 5000);
+        avr.write_data(ADCSRA, value);
+        avr.cpu.data[SREG] = GLOBAL_INTERRUPTS;
+        run(&mut avr, 10);
+        assert_eq!(interrupted(&avr), comes, "{value:#x}");
+    }
 }

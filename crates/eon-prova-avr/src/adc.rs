@@ -167,11 +167,14 @@ impl Adc {
     /// ADCSRA.
     pub(crate) fn write(&mut self, cpu: &mut Cpu, value: u8) {
         let register = self.config.adcsra;
+        // A one clears the flag, a zero leaves it (DS 23.9.2).
+        cpu.clear_interrupt_by_flag(self.interrupt(), value);
+        let old = cpu.data[usize::from(register)];
         let on = value & ADEN != 0;
-        if on && cpu.data[usize::from(register)] & ADEN == 0 {
+        if on && old & ADEN == 0 {
             self.conversion_cycles = FIRST_CONVERSION;
         }
-        let mut stored = value;
+        let mut stored = value & !ADIF | old & ADIF;
         if self.converting {
             if on {
                 // It cannot be taken back.

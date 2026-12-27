@@ -90,7 +90,7 @@ Only what the core ships; nothing is copied into this repository.
   run). `D12`: `tick()` fires every due clock event, not at most one. `D9` and
   `D13` to `D16`: the serial port as in the datasheet; `D17`: a compare value
   and a change of timer mode; `D18`: a running ADC conversion and the free
-  running mode (design 4.3).
+  running mode; `D19`: `ADIF` is cleared by a one (design 4.3).
 
 `eon-prova-avr` has the corrections too, so its tests compare it with `patched`.
 What differs between the two, run side by side to the same cycle (`node variants.mjs`):
@@ -101,11 +101,11 @@ What differs between the two, run side by side to the same cycle (`node variants
 | `analog_print` | 911 | 0 of 0 | 0 | 0 | 0 |
 | `blink` | 1009 | 34 of 36 | 2305 | 0 | 0 |
 | `button_eeprom` | 987 | 9 of 14 | 48 | 0 | 0 |
-| `cov_adc` | 25309 | 0 of 0 | 0 | 0 | 0 |
+| `cov_adc` | 208 | 0 of 0 | 0 | 0 | 0 |
 | `cov_eeprom` | 292624 | 0 of 0 | 0 | 0 | 0 |
 | `cov_interrupts` | 684063 | 0 of 91 | 0 | 0 | 0 |
 | `cov_isa` | 298944 | 0 of 12 | 0 | 0 | 0 |
-| `cov_registers` | 6524 | 0 of 24 | 0 | 0 | 0 |
+| `cov_registers` | 4774 | 0 of 24 | 0 | 0 | 0 |
 | `cov_spi` | 25410 | 0 of 1 | 0 | 0 | 0 |
 | `cov_timers` | 349101 | 40 of 3573 | 2 | 0 | 0 |
 | `cov_twi` | 3844 | 0 of 0 | 0 | 0 | 0 |

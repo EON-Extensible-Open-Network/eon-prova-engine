@@ -1,0 +1,21 @@
+D19 (docs/architecture.md, section 4.3: F65): a one written to ADIF left the
+flag set and a zero cleared it, so a program that polls ADIF read old results. A
+one clears it, a zero leaves it (ATmega328P datasheet 23.9.2).
+
+Applies to avr8js 0.21.1, dist/cjs, on a copy under oracle/build/, after the patches with lower numbers.
+
+SPDX-License-Identifier: MIT
+SPDX-FileCopyrightText: Uri Shaked and contributors (context lines)
+SPDX-FileCopyrightText: 2026 EON contributors
+--- a/cjs/peripherals/adc.js
++++ b/cjs/peripherals/adc.js
+@@ -135,6 +135,9 @@
+             enableMask: ADIE,
+         };
+         cpu.writeHooks[config.ADCSRA] = (value, oldValue) => {
++            // A one clears ADIF, a zero leaves it.
++            cpu.clearInterruptByFlag(this.ADC, value);
++            value = (value & ~ADIF) | (cpu.data[config.ADCSRA] & ADIF);
+             if (value & ADEN && !(oldValue & ADEN)) {
+                 this.conversionCycles = 25;
+             }
