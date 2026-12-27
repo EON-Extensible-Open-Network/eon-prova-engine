@@ -27,7 +27,7 @@ use eon_prova_engine::kernel::{
 };
 use eon_prova_engine::{
     Circuit, ControlValue, Diagnostic, Edge, InputEvent, Level, Options, PartLibrary, PartSpec,
-    PinRef, RunStatus, SimTime, Simulation, Span, Work,
+    PinRef, Raised, RunStatus, SimTime, Simulation, Span, Work,
 };
 use record::{Event, Record};
 use sha256::sha256;
@@ -311,8 +311,13 @@ fn compare(program: &Program) -> (usize, usize) {
     }
     // What the engine says about its own limits is not in a record.
     let said = simulation.diagnostics().iter();
+    // Two of the programs move pins from outside that they also drive themselves. The hands hold them with 1 ohm
+    // against the 25 of the chip, which is far over its 40 mA; a record has no currents. Between two pins of
+    // the board there is no such excuse.
+    let hands = simulation.part("hands");
+    let by_hand = |d: &Raised| d.what.code == Diagnostic::OUTPUT_CONFLICT && hands == Some(d.part);
     let said: Vec<_> = said
-        .filter(|d| !NOT_IN_A_RECORD.contains(&d.what.code))
+        .filter(|d| !NOT_IN_A_RECORD.contains(&d.what.code) && !by_hand(d))
         .collect();
     assert!(said.is_empty(), "{name}: {said:?}");
     assert!(equal + compared > 0, "{name}: nothing to compare");
