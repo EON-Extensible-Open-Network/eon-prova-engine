@@ -177,6 +177,13 @@ impl Simulation {
 
     // What a host can see. None of it changes anything in the circuit.
 
+    /// The value in force of a limit of a part ([`crate::limits`]): what the project says, or the default. `None`:
+    /// there is no such part, or its type has no such limit.
+    pub fn limit(&self, part: &str, attribute: &str) -> Option<f64> {
+        let mut own = self.names.limits.get(part)?.iter();
+        own.find(|(name, _)| *name == attribute).map(|l| l.1)
+    }
+
     /// The net of a pin and its voltage, by the names of the project. `None`: there is no such pin.
     pub fn pin(&self, pin: &PinRef) -> Option<PinReading> {
         let (part, number) = self.place(pin)?;

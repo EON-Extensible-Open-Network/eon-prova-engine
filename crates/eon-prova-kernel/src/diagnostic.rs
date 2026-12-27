@@ -29,10 +29,17 @@ impl Diagnostic {
     pub const FLOATING_INPUT: &'static str = "FloatingInput";
     /// The supply or the ground pin has no voltage, so nothing in the part works.
     pub const NOT_POWERED: &'static str = "NotPowered";
-    /// More current flows through an element than it stands, as the mean between two view closings: an LED
+    /// More current flows through a junction than it stands, as the mean between two view closings: an LED
     /// without a resistor. Values: that mean and the most it stands, in amperes. Looked for until it is
     /// found once.
     pub const LED_OVER_CURRENT: &'static str = "LedOverCurrent";
+    /// The same for an element that is no junction, the contact of a button for example. The mean is that of the
+    /// size of the current, whatever its direction. Values in amperes.
+    pub const PART_OVER_CURRENT: &'static str = "PartOverCurrent";
+    /// A resistor becomes hotter than it stands ([`crate::Heat`]). Values: the mean power between two view
+    /// closings and the most it stands, in watts. For a piece of a resistor, one side of a wiper, both are those
+    /// of the whole one with the current of the piece. Looked for until it is found once.
+    pub const PART_OVER_POWER: &'static str = "PartOverPower";
     /// An LED stands against more volts in reverse than it is rated for: it is the wrong way round. Values:
     /// those volts and the most it stands. Looked for when an island is solved.
     pub const REVERSED_PART: &'static str = "ReversedPart";

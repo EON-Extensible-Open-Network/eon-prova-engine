@@ -34,6 +34,12 @@ file into `tools/check.sh` and `clippy.toml`, and cover every crate;
   closes. No contact bounce yet.
 - The parts `potentiometer` and `slide-potentiometer`: two resistors, 1 ohm left at each end, and a control `position`
   that moves the wiper while the program runs. The Uno has a model card too, which names what the ADC simplifies.
+- Limits of the parts, changeable in the project: the power of a resistor (`max_watts`, 0.25 W) and of a potentiometer's
+  track (0.1 W), the current and reverse voltage of an LED, the current of a button (0.05 A), of a pin, a chip and the
+  supplies of an Uno and of a breadboard strip. `limits(kind)` lists them with their defaults and sources and
+  `Simulation::limit` tells the value in force. Too much power (`PartOverPower`) or current through a button
+  (`PartOverCurrent`) is reported by its mean, not by its peak. Nothing breaks yet. What goes through a whole chip, a
+  supply or a strip is a sum that the engine does not watch.
 - Two outputs that drive against each other are reported with both pins (`OutputConflict`).
 - Meters for a whole circuit, when asked for: for each wired header pin, rail and element the volts and amperes,
   charge and energy, lowest and highest, the rhythm (period, time on) and a curve, added up in simulated time at

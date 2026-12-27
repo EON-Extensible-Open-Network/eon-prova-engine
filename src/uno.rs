@@ -13,6 +13,7 @@
 //! | `uno/l` | the LED beside pin 13. View 0 is its level |
 //! | `uno/reset` | the button and the resistor that holds RESET high |
 
+use crate::parts::{CHIP_AMPS, LOW_AMPS, USB_AMPS};
 use crate::uart::{Format, Heard, Receiver, Sender};
 use crate::{Builder, LoadError};
 use eon_prova_kernel::{
@@ -65,6 +66,9 @@ pub(crate) fn build(board: &mut Builder<'_>) -> Result<(), LoadError> {
     }
     board.same("A4.2", "A4");
     board.same("A5.2", "A5");
+    for sum in [&CHIP_AMPS, &USB_AMPS, &LOW_AMPS] {
+        board.limit(sum)?;
+    }
     board.add_atmega328p("mcu")?;
     for (outside, inside) in PORTS
         .into_iter()

@@ -3,7 +3,7 @@
 
 //! From a list of parts and wires to nets and groups (docs/architecture.md, sections 2.2 and 7).
 
-use crate::group::{Baud, Chip, Group, Inside as Local, Net, Part, Pin, Scratch, Wired};
+use crate::group::{Baud, Chip, Group, Inside as Local, Net, Part, Pin, Scratch, Watch, Wired};
 use crate::island::{Conductor, ElementSpec, Island};
 use crate::net::{Branch, Rails, MAX_VOLTS};
 use crate::part::{MAX_CONTROLS, MAX_PINS};
@@ -398,8 +398,10 @@ fn check(netlist: &Netlist, limits: &Limits) -> Result<(), LoadError> {
                 pin.is_none_or(|p| p.role == PinRole::Observer)
             };
             // False for NaN.
+            let heat = spec.most_heat;
             let most = [spec.most_amps, spec.most_reverse]
-                .iter()
+                .into_iter()
+                .chain([heat.map(|h| h.watts), heat.map(|h| h.ohms)])
                 .all(|most| most.is_none_or(|most| most >= 0.0));
             if looks(spec.a) || looks(spec.b) || !most {
                 let part = part.id.clone();
@@ -675,6 +677,7 @@ struct Building {
     pins: Vec<Pin>,
     nets: BTreeMap<u32, Members>,
     elements: Vec<Wired>,
+    watched: Vec<Watch>,
     behaviours: Vec<Box<dyn Behaviour>>,
     reacting: Vec<u32>,
     cores: Vec<Box<dyn Core>>,
@@ -736,7 +739,8 @@ impl Building {
         };
         let first_element = self.elements.len() as u32;
         let elements = spec.elements.len() as u16;
-        for e in spec.elements {
+        for (e, number) in spec.elements.into_iter().zip(first_element..) {
+            self.watched.extend(Watch::of(number, &e));
             // The ends come with the island.
             let (a, b) = (Node::Fixed(0.0), Node::Fixed(0.0));
             let what = match e.what {
@@ -754,7 +758,6 @@ impl Building {
                 a: e.a,
                 b: e.b,
                 what,
-                most_amps: e.most_amps,
                 most_reverse: e.most_reverse,
                 island: 0,
                 number: 0,
@@ -942,7 +945,6 @@ impl Building {
                 islands[e.island as usize].watched.push(number);
             }
         }
-        let metered = (0..).zip(&elements).filter(|(_, e)| e.most_amps.is_some());
         let start = cores.len();
         cores.extend(self.cores);
         let mut group = Group {
@@ -956,7 +958,7 @@ impl Building {
             chips: self.chips,
             bauds,
             islands,
-            metered: metered.map(|(number, _)| (number, 0.0)).collect(),
+            watched: self.watched,
             elements,
             closed_at: SimTime::ZERO,
             failed: None,

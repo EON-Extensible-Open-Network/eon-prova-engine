@@ -23,8 +23,9 @@ mod rng;
 use eon_prova_engine::firmware::{read, Format, Image, Segment, Target};
 use eon_prova_engine::kernel::LoadError as KernelError;
 use eon_prova_engine::{
-    AttrValue, Circuit, Control, ControlValue, FrameMark, InputError, Limits, LoadError, Options,
-    PartIx, PartLibrary, PartSpec, PinRef, RunStatus, SimTime, Simulation, Span, TraceMode, Work,
+    limits, AttrValue, Circuit, Control, ControlValue, FrameMark, InputError, Limits, LoadError,
+    Options, PartIx, PartLibrary, PartSpec, PinRef, RunStatus, SimTime, Simulation, Span,
+    TraceMode, Work,
 };
 use rng::Random;
 use std::collections::BTreeMap;
@@ -97,6 +98,23 @@ fn converter(random: &mut Random, length: usize) -> Vec<u16> {
     words.extend(program::valid(random, &REGISTERS, length));
     words.push(0xc000 | (start.wrapping_sub(words.len() + 1) & 0xfff) as u16); // rjmp start
     words
+}
+
+/// Limits of the parts: the least and the most there are, some that are passed, and a few that are none.
+/// Streams of their own keep the circuit of each seed.
+fn with_limits(random: &mut Random, circuit: &mut Circuit) {
+    for part in &mut circuit.parts {
+        for limit in limits(&part.kind) {
+            let value = match random.below(200) {
+                0 => number(random),
+                1..25 => 5e-324,
+                25..45 => f64::MAX,
+                45..100 => limit.default / f64::from(1 + random.below(1_000) as u32),
+                _ => continue,
+            };
+            part.attrs.push((limit.attribute.into(), value.into()));
+        }
+    }
 }
 
 /// Potentiometers on the analog pins and AREF of the boards, and programs that convert. Streams of their
@@ -445,6 +463,9 @@ fn case(seed: u64, added: Added) -> &'static str {
         Added::Parts => with_parts(&mut Random(seed ^ 0xe1e), &mut circuit),
         Added::Analog => with_analog(&mut Random(seed ^ 0xadc), &mut circuit),
     }
+    if added != Added::Nothing {
+        with_limits(&mut Random(seed ^ 0x119), &mut circuit);
+    }
     let options = Options {
         limits: Limits {
             planned_changes: 1_000,
@@ -457,7 +478,15 @@ fn case(seed: u64, added: Added) -> &'static str {
     };
     let library = PartLibrary::standard();
     let mut simulation = match Simulation::new(&circuit, &library, &options) {
-        Ok((simulation, _)) => simulation,
+        Ok((simulation, _)) => {
+            for part in &circuit.parts {
+                for limit in limits(&part.kind) {
+                    let value = simulation.limit(&part.id, limit.attribute).unwrap();
+                    assert!(value > 0.0 && value.is_finite());
+                }
+            }
+            simulation
+        }
         Err(error) => {
             assert!(!error.to_string().is_empty());
             return match error {

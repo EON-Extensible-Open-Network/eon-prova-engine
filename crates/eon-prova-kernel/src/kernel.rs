@@ -1111,18 +1111,13 @@ mod tests {
             pin("5V", PinRole::Rail(5.0)),
             pin("GND", PinRole::Rail(0.0)),
         ];
-        let led = ElementSpec {
-            a: 0,
-            b: 1,
-            what: Conductor::Junction(Junction {
-                saturation: 1e-20,
-                emission: 1.8,
-                ohms: 220.0,
-                breakdown: None,
-            }),
-            most_amps: None,
-            most_reverse: None,
-        };
+        let led = Conductor::Junction(Junction {
+            saturation: 1e-20,
+            emission: 1.8,
+            ohms: 220.0,
+            breakdown: None,
+        });
+        let led = ElementSpec::new(led, 0, 1);
         let ends = vec![pin("a", PinRole::Io), pin("c", PinRole::Io)];
         let wire =
             |a: (&str, &str), b: (&str, &str)| (PinRef::new(a.0, a.1), PinRef::new(b.0, b.1));

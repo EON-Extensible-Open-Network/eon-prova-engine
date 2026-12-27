@@ -5,7 +5,7 @@
 
 use crate::atmega328p::{Atmega328p, EEPROM_BYTES, FLASH_BYTES};
 use crate::noise::Noise;
-use crate::parts::{breadboard, button, led, potentiometer, resistor};
+use crate::parts::{breadboard, button, led, potentiometer, resistor, Limit, PIN_AMPS};
 use crate::{uno, AttrValue, LoadError, Notice, PartSpec, ProgramProblem};
 use eon_prova_firmware::{Image, Target};
 use eon_prova_kernel::{BaudLink, Conductor, Core, ElementSpec, Netlist, PinRef, PinRole, PinSpec};
@@ -45,6 +45,11 @@ impl PartLibrary {
         self.types.insert(kind.into(), build);
     }
 
+    /// The names of the types, in order.
+    pub fn kinds(&self) -> impl Iterator<Item = &str> {
+        self.types.keys().map(String::as_str)
+    }
+
     pub(crate) fn get(&self, kind: &str) -> Option<Build> {
         self.types.get(kind).copied()
     }
@@ -69,6 +74,8 @@ pub(crate) struct Names {
     pub same: BTreeMap<PinRef, PinRef>,
     /// Supply and ground pins of the parts on a board.
     pub supplies: BTreeSet<PinRef>,
+    /// Of each part.
+    pub limits: BTreeMap<String, Vec<(&'static str, f64)>>,
     /// The serial port that a monitor shows.
     pub monitors: BTreeMap<String, (String, u8)>,
 }
@@ -200,6 +207,15 @@ impl<'a> Builder<'a> {
         }
     }
 
+    /// What the part stands: any number above 0. [`crate::Simulation::limit`] tells it.
+    pub(crate) fn limit(&mut self, limit: &Limit) -> Result<f64, LoadError> {
+        let least = f64::from_bits(1);
+        let value = self.number(limit.attribute, limit.default, least, f64::MAX)?;
+        let own = self.into.names.limits.entry(self.spec.id.clone());
+        own.or_default().push((limit.attribute, value));
+        Ok(value)
+    }
+
     /// The same, or `None` for this word, which is the default.
     pub fn number_or(
         &mut self,
@@ -279,29 +295,23 @@ impl<'a> Builder<'a> {
     /// The part itself, as one element between two pins: a resistor, a junction, a switch or a source.
     /// The first pin is the anode or plus. It is element 0 of the part.
     pub fn add_element(&mut self, pins: [&str; 2], what: Conductor, most_amps: Option<f64>) {
-        self.add_rated(pins, what, most_amps, None);
+        let element = ElementSpec::new(what, 0, 1);
+        self.add_rated(
+            pins,
+            ElementSpec {
+                most_amps,
+                ..element
+            },
+        );
     }
 
-    /// The same, with the most volts that a junction stands in reverse.
-    pub(crate) fn add_rated(
-        &mut self,
-        pins: [&str; 2],
-        what: Conductor,
-        most_amps: Option<f64>,
-        most_reverse: Option<f64>,
-    ) {
+    /// The same for an element between the pins 0 and 1, with all that it stands.
+    pub(crate) fn add_rated(&mut self, pins: [&str; 2], element: ElementSpec) {
         let pins = pins.map(|name| PinSpec {
             name: name.into(),
             role: PinRole::Io,
             sense: None,
         });
-        let element = ElementSpec {
-            a: 0,
-            b: 1,
-            what,
-            most_amps,
-            most_reverse,
-        };
         let part = eon_prova_kernel::PartSpec::metal(self.id(), pins.into(), Vec::new());
         self.add(part.elements(vec![element]));
     }
@@ -315,7 +325,8 @@ impl<'a> Builder<'a> {
         }
     }
 
-    /// The chip with the program of this part. It reads the attributes `clock_hz` and `clock_ppm`.
+    /// The chip with the program of this part. It reads the attributes `clock_hz`, `clock_ppm` and
+    /// `max_pin_amps`.
     pub(crate) fn add_atmega328p(&mut self, name: &str) -> Result<(), LoadError> {
         let hz = self.number("clock_hz", 16e6, 32e3, 32e6)?;
         let ppm = self.number("clock_ppm", 0.0, -200e3, 200e3)?;
@@ -346,8 +357,8 @@ impl<'a> Builder<'a> {
         let chip = Atmega328p::new(&flash, eeprom, hz as u32, freq, noise);
         let part = eon_prova_kernel::PartSpec::core(&self.inner(name), Box::new(chip));
         self.into.cores += 1;
-        // The absolute maximum of one I/O pin (datasheet, "Absolute Maximum Ratings").
-        self.add(part.most_amps(0.04));
+        let most = self.limit(&PIN_AMPS)?;
+        self.add(part.most_amps(most));
         Ok(())
     }
 

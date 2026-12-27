@@ -7,9 +7,9 @@ use crate::naive::{simulate, Circuit};
 use crate::toys::{self, Random};
 use eon_prova_kernel::{
     BaudLink, Behaviour, Causes, Conductor, ControlValue, Core, CoreFault, CoreOutput, Ctx, Delay,
-    Diagnostic, Drive, ElementSpec, FrameMark, Junction, Kernel, Level, Limits, LoadError, NetIx,
-    Netlist, Of, Options, PartIx, PartSpec, PinIx, PinRef, PinRole, PinSpec, RunStatus, Sense,
-    Severity, Source, Stop, TraceMode, ViewWriter, Work,
+    Diagnostic, Drive, ElementSpec, FrameMark, Heat, Junction, Kernel, Level, Limits, LoadError,
+    NetIx, Netlist, Of, Options, PartIx, PartSpec, PinIx, PinRef, PinRole, PinSpec, RunStatus,
+    Sense, Severity, Source, Stop, TraceMode, ViewWriter, Work,
 };
 use eon_prova_time::{SimTime, Span};
 use std::collections::BTreeMap;
@@ -293,6 +293,10 @@ fn wild_elements(random: &mut Random, pins: usize) -> Vec<ElementSpec> {
                 }),
             },
             most_amps: [None, Some(0.0), Some(0.02)][random.below(3)],
+            most_heat: random.one_in(3).then(|| Heat {
+                watts: number(random, &[0.0, 1e-9, 0.25]),
+                ohms: number(random, &ohms),
+            }),
             most_reverse: None,
         });
     }

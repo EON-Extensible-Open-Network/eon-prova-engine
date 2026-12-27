@@ -5,9 +5,9 @@
 
 use crate::toys::{self, counter, pin, power, powered, wire, Random, Walker, OUTPUT};
 use eon_prova_kernel::{
-    Behaviour, Causes, Conductor, ControlValue, Ctx, Delay, Diagnostic, ElementSpec, Fault, Held,
-    Junction, Kernel, LoadError, Netlist, Options, PartSpec, PinRef, PinRole, RunStatus, TraceMode,
-    Work,
+    Behaviour, Causes, Conductor, ControlValue, Ctx, Delay, Diagnostic, ElementSpec, Fault, Heat,
+    Held, Junction, Kernel, LoadError, Netlist, Options, PartSpec, PinRef, PinRole, RunStatus,
+    TraceMode, Work,
 };
 use eon_prova_time::{Freq, SimTime, Span};
 
@@ -19,13 +19,7 @@ const LED: Conductor = Conductor::Junction(Junction {
 });
 
 fn element(a: u16, b: u16, what: Conductor) -> ElementSpec {
-    ElementSpec {
-        a,
-        b,
-        what,
-        most_amps: None,
-        most_reverse: None,
-    }
+    ElementSpec::new(what, a, b)
 }
 
 fn two(id: &str, what: Conductor) -> PartSpec {
@@ -324,6 +318,105 @@ fn the_mean_current_on_pwm_is_exact() {
     let raised = &kernel.diagnostics()[0];
     assert_eq!((raised.count, &raised.what.pins[..]), (1, &[0, 1][..]));
     assert!((raised.what.values[0] / on.amps - 0.3).abs() < 1e-3);
+}
+
+/// The pin gives 5 V for 3 us of 10 us. The peak is never told, the mean is: just over what is allowed and
+/// not just under it.
+#[test]
+fn a_resistor_and_a_contact_are_watched_by_their_mean() {
+    let run_with = |what, amps, heat| {
+        let mut pins = vec![pin("out", PinRole::Io, None)];
+        pins.extend(toys::supplies());
+        let part = PartSpec::behaviour("count", pins, Box::new(Pwm));
+        let load = ElementSpec {
+            most_amps: amps,
+            most_heat: heat,
+            ..element(0, 1, what)
+        };
+        let load = two("load", what).elements(vec![load]);
+        let wires = [("count:out", "load:a"), ("load:b", "power:GND")];
+        let mut kernel = kernel(vec![power(), part, load], &wires);
+        run(&mut kernel, us(100_000));
+        let raised = kernel.diagnostics().iter();
+        let found: Vec<_> = raised.map(|r| (r.what.code, r.count)).collect();
+        let values = kernel.diagnostics().first().map(|r| r.what.values.clone());
+        (found, values.unwrap_or_default())
+    };
+    let (power, current) = (Diagnostic::PART_OVER_POWER, Diagnostic::PART_OVER_CURRENT);
+    // 25 ohms of the pin and 100: 40 mA, so 160 mW while it is on and 48 mW as a mean.
+    let resistor = Conductor::Resistor(100.0);
+    for (watts, ohms, codes) in [
+        (0.0482, 100.0, vec![]),
+        (0.0478, 100.0, vec![(power, 1)]),
+        // It is half of a wiper's track, whose other half carries nothing.
+        (0.0964, 200.0, vec![]),
+        (0.0956, 200.0, vec![(power, 1)]),
+    ] {
+        let (found, values) = run_with(resistor, None, Some(Heat { watts, ohms }));
+        assert_eq!(found, codes, "{watts} {ohms}");
+        if !codes.is_empty() {
+            assert!((values[0] / (0.04 * 0.04 * ohms * 0.3) - 1.0).abs() < 1e-3);
+            assert_eq!(values[1..], [watts]);
+        }
+    }
+    let contact = Conductor::Switch {
+        ohms: 100.0,
+        closed: true,
+    };
+    assert_eq!(run_with(contact, Some(0.0121), None).0, []);
+    let (found, values) = run_with(contact, Some(0.0119), None);
+    assert_eq!(found, [(current, 1)]);
+    assert!((values[0] / 0.012 - 1.0).abs() < 1e-3);
+}
+
+/// 5 V for 3 us and 0 V for 7 us against 1.5 V: no current as a mean, and 10.5 mA whatever its direction.
+#[test]
+fn the_direction_of_a_current_does_not_help_a_contact() {
+    for (most, over) in [(0.0106, 0), (0.0104, 1)] {
+        let mut pins = vec![pin("out", PinRole::Io, None)];
+        pins.extend(toys::supplies());
+        let part = PartSpec::behaviour("count", pins, Box::new(Pwm));
+        let contact = Conductor::Switch {
+            ohms: 175.0,
+            closed: true,
+        };
+        let load = ElementSpec {
+            most_amps: Some(most),
+            ..element(0, 1, contact)
+        };
+        let load = two("load", contact).elements(vec![load]);
+        let middle = Conductor::Source {
+            volts: 1.5,
+            ohms: 0.0,
+        };
+        let wires = [
+            ("count:out", "load:a"),
+            ("load:b", "middle:a"),
+            ("middle:b", "power:GND"),
+        ];
+        let mut kernel = kernel(vec![power(), part, load, two("middle", middle)], &wires);
+        run(&mut kernel, us(100_000));
+        let load = kernel.part("load").unwrap();
+        let flowed = kernel.element(load, 0).unwrap().amp_seconds;
+        assert!(flowed.abs() < 1e-7, "{flowed}");
+        assert_eq!(kernel.diagnostics().len(), over, "{most}");
+    }
+}
+
+/// What it stands exactly is not too much, and neither is what stands nothing without a current.
+#[test]
+fn exactly_the_maximum_is_not_over_it() {
+    for (ohms, watts, over) in [(100.0, 0.25, 0), (99.0, 0.25, 1), (1e12, 0.0, 1)] {
+        let load = ElementSpec {
+            most_heat: Some(Heat { watts, ohms }),
+            ..element(0, 1, Conductor::Resistor(ohms))
+        };
+        let load = two("load", Conductor::Resistor(ohms)).elements(vec![load]);
+        let wires = [("power:5V", "load:a"), ("load:b", "power:GND")];
+        let mut kernel = kernel(vec![power(), load], &wires);
+        run(&mut kernel, us(100_000));
+        assert_eq!(kernel.diagnostics().len(), over, "{ohms}");
+    }
 }
 
 fn refused(parts: Vec<PartSpec>, wires: &[(&str, &str)]) -> LoadError {

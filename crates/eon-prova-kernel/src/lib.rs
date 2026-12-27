@@ -22,7 +22,7 @@ mod queue;
 pub use chip::{Core, CoreFault, CoreOutput, PinIx, Stop, Work};
 pub use diagnostic::{Contract, Diagnostic, Fault, Raised, Severity};
 pub use eon_prova_analog::{Held, Junction};
-pub use island::{Conductor, ElementSpec};
+pub use island::{Conductor, ElementSpec, Heat};
 pub use kernel::{
     ControlValue, Edge, ElementReading, FrameMark, InputError, InputEvent, Kernel, Limits, NetIx,
     NetReading, Options, PartIx, ProbeError, ProbeId, RunStatus, SerialByte,

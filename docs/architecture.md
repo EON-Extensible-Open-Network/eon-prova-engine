@@ -642,6 +642,32 @@ nanosecond after the control `pressed` changes; no bounce, whatever the attribut
 `arduino-uno-r3` has a card too: what of its ADC is simplified. An Uno's pins also answer to
 `D0` to `D13`, `GND`, `SDA` and `SCL`; the circuit has only the main names.
 
+**Limits.** What a part stands is an attribute named `max_…` (eon-prova-spec, `docs/project.md`, "Limits"). `limits(kind)` lists those of a type with
+default, unit and source; the parts read the same rows, so a default stands once. `Simulation::limit(part, attribute)` is the value in force. A value is any
+finite number above 0, anything else a `LoadError::Attribute`. Nothing breaks when a limit is passed: a warning comes, and the numbers go on as before.
+
+| Limit | Parts | Default | Who looks |
+|---|---|---|---|
+| `max_watts` | resistor; potentiometer, slide-potentiometer (the whole track) | 0.25 W; 0.1 W | the kernel, mean between two view closings: `PartOverPower` |
+| `max_amps` | led | 0.02 A | the kernel, the same mean: `LedOverCurrent` |
+| `max_reverse_volts` | led | 4 V | the kernel, when an island is solved: `ReversedPart` |
+| `max_amps` | pushbutton, pushbutton-6mm | 0.05 A | the kernel, mean of the size of the current: `PartOverCurrent` |
+| `max_pin_amps` | arduino-uno-r3, atmega328p | 0.04 A | the kernel, when an island is solved: `PinOverCurrent`, `OutputConflict` |
+| `max_chip_amps`, `max_5v_amps`, `max_3v3_amps` | arduino-uno-r3 | 0.2 A, 0.5 A, 0.05 A | the session, from the meters (§5.6) |
+| `max_amps` of one strip or rail | breadboards | 1 A | the session, from the meters |
+
+The last two rows are sums of many currents, which the kernel does not have: it knows what an element and a pin carry, not what flows inside a piece of metal.
+So the session of the application adds up the meters and compares with `Simulation::limit`. The same goes for the wires of a project.
+
+*Heat per ohm.* A resistor of R ohms that stands W watts stands a mean square of its current of W / R. That holds for each side of a wiper too, whatever its
+resistance is at the time: a short piece makes less heat and has less track to lose it. So the kernel adds up i² and never needs the power of a resistance that
+changes, and the limit is a constant. Values of the diagnostic: the watts that the whole track would have with that current, and the limit. At the very end of the
+track, where a real wiper stands on the metal of the end, this warns early.
+
+*What the mean leaves out.* It is that of one frame (1/60 s): PWM counts by its mean and a peak is never told, but half a second of too much is, although a
+real resistor would hardly be warm. Heat that builds up comes with damage. What stands exactly its limit is not over it: 10⁻⁹ of it is allowed for rounding
+(5 V on 100 ohm is a quarter of a watt).
+
 `Causes` is a few bit sets behind methods, so that a new kind of cause is not a change for existing parts. A part with a behaviour has at most 64 pins, 32
 timers and 32 controls; parts that are only metal and elements have no such limit (a breadboard has 830 points).
 
@@ -673,7 +699,7 @@ cannot run there. Their answers get the 1 ns minimum like everyone's.
 
 ### 5.3 The model card
 Data, not prose, so the window can show it and a test can refuse a part without it: equations; units (SI); assumptions; valid range; what is not modelled;
-every parameter with its source (datasheet, page) or the word "estimated"; validation: `NotValidated | Analytic | Ngspice{tolerance} | Measured{report}`.
+every parameter with its source (datasheet, page) or the word "estimated"; the limits of the part with theirs (§5.1); validation: `NotValidated | Analytic | Ngspice{tolerance} | Measured{report}`.
 Everything starts as `NotValidated`, and the window says so.
 
 ### 5.4 Probes
@@ -717,6 +743,8 @@ moment and the changes of a level.
   time. A net that is not fixed is always in one group.
 - **Nothing changes.** Meters write nothing into the trace, and reading one works on a copy: where a run is cut, who reads and when are in no bit of a figure
   (tested on random circuits). They do count as `Work`. Without them a change costs one comparison.
+- **Limits of sums** are the host's to compare: what goes through a whole chip, `5V`, `3.3V`, a strip of a breadboard or a wire is a sum of meters, and
+  `Simulation::limit` tells what it may be (§5.1).
 - **Not known** is said, not shown as 0: what a board uses itself (`Power::unknown`), a voltage that nothing holds (`Held::Not`), how two boards share a joined
   rail. What is lost in the 25 Ω of a pin belongs to the board's own use: a pin gives what leaves it.
 
@@ -881,8 +909,10 @@ has the Turkish and English text. It is raised once per cause.
 | Code | Severity | When |
 |---|---|---|
 | `LedOverCurrent` | warning | mean current between two view closings above the element's maximum (the missing resistor); looked for until found once |
-| `PinOverCurrent`, `ChipOverCurrent` | error | above the absolute maximum of the pin, or the sum for the chip |
-| `SupplyOverload` | error, pauses | rail current, summed at each view closing, above what the board can give; a button shorting 5 V to GND |
+| `PartOverCurrent` | warning | the same for an element that is no junction: the contact of a button. The mean of the size of the current |
+| `PartOverPower` | warning | the same for the power of a resistor or of a potentiometer's track (§5.1), in watts |
+| `PinOverCurrent`, `ChipOverCurrent` | error | above the absolute maximum of the pin, or the sum for the chip (the second by the session, §5.1) |
+| `SupplyOverload` | error, pauses | rail current, summed at each view closing, above what the board can give; a button shorting 5 V to GND (by the session, §5.1) |
 | `PinOverVoltage` | error | a pin outside its supply range (5 V into a 3.3 V board, 9 V into A0) |
 | `OutputConflict` | error | two outputs against each other |
 | `FloatingInput`, `FastOscillation`, `ReversedPart` | warning | §2.1; §1.2; LED or polarised capacitor in reverse (below) |
@@ -892,7 +922,8 @@ has the Turkish and English text. It is raised once per cause.
 | `AdcNotSimulated`, `SpiNotSimulated`, `TwiNotSimulated` | warning | the first use of a unit that is not simulated yet; of the ADC only its triggers other than the free running mode, without pins; the four pins of SPI; SDA and SCL |
 
 *As built:* `PinOverCurrent` is looked for when an island is solved and when a pin wired straight to a fixed voltage
-changes. `LedOverCurrent`, `PinOverCurrent`, `OutputConflict` and `ReversedPart` are what circuits with parts raise.
+changes. `LedOverCurrent`, `PartOverCurrent`, `PartOverPower`, `PinOverCurrent`, `OutputConflict` and `ReversedPart` are what
+circuits with parts raise. Each limit is an attribute of its part (§5.1); the numbers here are the defaults.
 
 `OutputConflict`: on one net, more current flows from outputs into outputs than one of the two strongest opponents
 stands. It names those two instead of a `PinOverCurrent` for each; other pins over their limit get their own. Values: that

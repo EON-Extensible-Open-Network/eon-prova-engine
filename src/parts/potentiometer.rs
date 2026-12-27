@@ -1,14 +1,14 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // SPDX-FileCopyrightText: 2026 EON contributors
 
-//! `potentiometer` and `slide-potentiometer`: pins `GND`, `SIG` and `VCC`, attributes `ohms`, `position` and, on
+//! `potentiometer` and `slide-potentiometer`: pins `GND`, `SIG` and `VCC`, attributes `ohms`, `position`, `max_watts` and, on
 //! the slide one, `travel_m`, which changes nothing here. Two resistors: element 0 from `VCC` to `SIG` and
 //! element 1 from `SIG` to `GND`, their currents positive downwards. The control `position` moves the wiper
 //! while it runs: 0 is the end at `GND`, 1 the end at `VCC`.
 
-use super::{ModelCard, Validation};
+use super::{Limit, ModelCard, Validation};
 use crate::kernel::{
-    Behaviour, Causes, Conductor, Ctx, Delay, ElementSpec, PartSpec, PinRole, PinSpec,
+    Behaviour, Causes, Conductor, Ctx, Delay, ElementSpec, Heat, PartSpec, PinRole, PinSpec,
 };
 use crate::{Builder, LoadError};
 
@@ -16,13 +16,22 @@ use crate::{Builder, LoadError};
 const END_OHMS: f64 = 1.0;
 const OHMS: f64 = 10_000.0;
 
+/// Of the whole track. Each side of the wiper stands the same heat per ohm, so a short piece stands little.
+const WATTS: Limit = Limit {
+    attribute: "max_watts",
+    default: 0.1,
+    unit: "W",
+    source: "estimated: small carbon tracks are usually sold for 0.05 to 0.2 W",
+};
+
 pub(super) const CARD: ModelCard = ModelCard {
     equations: "VCC to SIG: Re + (1 - p) * (R - 2 Re); SIG to GND: Re + p * (R - 2 Re); i = v / R of each",
     units: "V, A, ohm; p is the position, 0 to 1",
-    assumptions: "a linear track; the wiper moves at once, one nanosecond after the control changes",
+    assumptions: "a linear track; the wiper moves at once, one nanosecond after the control changes; \
+        the track stands the same heat per ohm everywhere, also in the last ohm at an end",
     valid_range: "10 ohm to 100 megaohm, position 0 to 1",
     not_modelled: "logarithmic and other tapers, wiper contact resistance and noise, tolerance, temperature, \
-        power rating and damage, parasitic capacitance, the travel of the slide one",
+        warming and damage: too much power is told and nothing breaks; parasitic capacitance, the travel of the slide one",
     parameters: &[
         (
             "ohms, default",
@@ -31,6 +40,7 @@ pub(super) const CARD: ModelCard = ModelCard {
         ),
         ("Re, resistance at each end", "1 ohm", "estimated"),
     ],
+    limits: &[WATTS],
     validation: Validation::Analytic,
 };
 
@@ -46,19 +56,18 @@ pub(crate) fn build_slide(part: &mut Builder<'_>) -> Result<(), LoadError> {
 
 fn track(part: &mut Builder<'_>) -> Result<(), LoadError> {
     let ohms = part.number("ohms", OHMS, 10.0, 1e8)?;
+    let watts = part.limit(&WATTS)?;
     let position = part.number("position", 0.0, 0.0, 1.0)?;
     let pins = ["GND", "SIG", "VCC"].map(|name| PinSpec {
         name: name.into(),
         role: PinRole::Io,
         sense: None,
     });
+    let track = Heat { watts, ohms };
     let halves = [(2, 1), (1, 0)].into_iter().zip(halves(ohms, position));
     let elements = halves.map(|((a, b), ohms)| ElementSpec {
-        a,
-        b,
-        what: Conductor::Resistor(ohms),
-        most_amps: None,
-        most_reverse: None,
+        most_heat: Some(track),
+        ..ElementSpec::new(Conductor::Resistor(ohms), a, b)
     });
     let elements = elements.collect();
     let wiper = Box::new(Potentiometer { ohms });

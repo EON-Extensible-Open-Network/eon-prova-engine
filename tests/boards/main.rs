@@ -15,6 +15,7 @@ mod button;
 mod conflict;
 mod diagnostics;
 mod golden;
+mod limits;
 mod load;
 mod meters;
 mod parts;

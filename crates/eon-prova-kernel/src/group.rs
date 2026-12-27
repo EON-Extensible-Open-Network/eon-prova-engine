@@ -5,7 +5,7 @@
 //! (docs/architecture.md, sections 1.2, 4.2 and 7).
 
 use crate::diagnostic::{Contract, Fault};
-use crate::island::{input_from, Island, Settled};
+use crate::island::{input_from, ElementSpec, Heat, Island, Settled, Sum};
 use crate::log::{Entry, What};
 use crate::meter::{Running, Stay};
 use crate::net::{solve, Branch, Rails, Thresholds};
@@ -47,8 +47,8 @@ pub(crate) struct Group {
     pub islands: Vec<Island>,
     /// The elements of the parts, one part after the other.
     pub elements: Vec<Wired>,
-    /// Those with a maximum that they have not passed yet, and what had flowed when views closed.
-    pub metered: Vec<(u32, f64)>,
+    /// What of them has not passed its maximum yet.
+    pub watched: Vec<Watch>,
     pub closed_at: SimTime,
     /// An island without a solution holds the group at that time for ever.
     pub failed: Option<(SimTime, Fault)>,
@@ -202,7 +202,6 @@ pub(crate) struct Wired {
     pub a: u16,
     pub b: u16,
     pub what: Element,
-    pub most_amps: Option<f64>,
     pub most_reverse: Option<f64>,
     pub island: u32,
     /// The number in the circuit of the island.
@@ -212,6 +211,38 @@ pub(crate) struct Wired {
     /// The value that comes when its slot is due.
     pub planned: f64,
 }
+
+/// The maximum of a mean between two closings of the views.
+#[derive(Clone, Copy)]
+pub(crate) enum Most {
+    Amps(f64),
+    Heat(Heat),
+}
+
+/// An element with such a maximum, and the sum of [`Sum`] for it when views closed.
+#[derive(Clone)]
+pub(crate) struct Watch {
+    /// Local.
+    pub element: u32,
+    pub most: Most,
+    pub last: f64,
+}
+
+impl Watch {
+    /// The ones of the element with this number.
+    pub fn of(element: u32, spec: &ElementSpec) -> impl Iterator<Item = Watch> {
+        let amps = spec.most_amps.map(Most::Amps);
+        let every = [amps, spec.most_heat.map(Most::Heat)].into_iter().flatten();
+        every.map(move |most| Watch {
+            element,
+            most,
+            last: 0.0,
+        })
+    }
+}
+
+/// What stands exactly as much as it gets is not over it. The last bits of a sum may say so.
+const ROUNDING: f64 = 1.0 + 1e-9;
 
 #[derive(Clone)]
 pub(crate) struct Net {
@@ -1180,39 +1211,49 @@ impl Group {
 
     /// What [`Group::close`] looks at, for [`Work`].
     pub fn closing_work(&self) -> u64 {
-        let states = |&(e, _): &(u32, f64)| {
-            let island = self.elements[e as usize].island;
+        let states = |watch: &Watch| {
+            let island = self.elements[watch.element as usize].island;
             1 + self.islands[island as usize].states()
         };
-        let metered: usize = self.metered.iter().map(states).sum();
-        (1 + self.floating.len() + metered) as u64
+        let watched: usize = self.watched.iter().map(states).sum();
+        (1 + self.floating.len() + watched) as u64
     }
 
-    /// The mean current since the last closing of the elements that have a maximum.
+    /// The mean current or power since the last closing of the elements that have a maximum.
     fn measure(&mut self, t: SimTime) {
         let ps = t.since(self.closed_at).ps() as f64;
         self.closed_at = t;
         let Group {
-            metered,
+            watched,
             elements,
             islands,
             parts,
             log,
             ..
         } = self;
-        metered.retain_mut(|(number, last)| {
-            let element = &elements[*number as usize];
-            let flowed = islands[element.island as usize].flowed(element.number, t);
-            let mean = ((flowed - *last) / ps).abs();
-            *last = flowed;
-            let most = element.most_amps.unwrap_or(f64::INFINITY);
-            let over = mean > most;
+        watched.retain_mut(|watch| {
+            let element = &elements[watch.element as usize];
+            let junction = matches!(element.what, Element::Junction { .. });
+            let (of, code, times, most) = match watch.most {
+                Most::Amps(most) if junction => {
+                    (Sum::Amps, Diagnostic::LED_OVER_CURRENT, 1.0, most)
+                }
+                Most::Amps(most) => (Sum::Size, Diagnostic::PART_OVER_CURRENT, 1.0, most),
+                Most::Heat(heat) => {
+                    let Heat { watts, ohms } = heat;
+                    (Sum::Square, Diagnostic::PART_OVER_POWER, ohms, watts)
+                }
+            };
+            let sum = islands[element.island as usize].sum(of, element.number, t);
+            let mean = ((sum - watch.last) / ps).abs() * times;
+            watch.last = sum;
+            let over = mean > most * ROUNDING;
             if over {
                 log.push(Entry {
                     at: t,
                     part: parts[element.part as usize].ix,
                     what: What::Diagnostic(Diagnostic {
-                        code: Diagnostic::LED_OVER_CURRENT,
+                        code,
                         severity: Severity::Warning,
                         pins: vec![element.a, element.b],
                         other: None,

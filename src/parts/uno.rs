@@ -1,10 +1,41 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // SPDX-FileCopyrightText: 2026 EON contributors
 
-//! The card of `arduino-uno-r3`, for what of it is a model of voltages: the analog converter. The board itself
+//! The card of `arduino-uno-r3`, for what of it is a model of voltages, the analog converter, and its limits. The board itself
 //! is built in `src/uno.rs`.
 
-use super::{ModelCard, Validation};
+use super::{Limit, ModelCard, Validation};
+
+const MAXIMUM: &str = "ATmega328P datasheet, Absolute Maximum Ratings";
+pub(crate) const PIN_AMPS: Limit = Limit {
+    attribute: "max_pin_amps",
+    default: 0.04,
+    unit: "A",
+    source: MAXIMUM,
+};
+/// Through its supply pins.
+pub(crate) const CHIP_AMPS: Limit = Limit {
+    attribute: "max_chip_amps",
+    default: 0.2,
+    unit: "A",
+    source: MAXIMUM,
+};
+/// What everything on the board and on its `5V` takes together, since it is fed by USB.
+pub(crate) const USB_AMPS: Limit = Limit {
+    attribute: "max_5v_amps",
+    default: 0.5,
+    unit: "A",
+    source: "Arduino Uno R3, schematic: the fuse at the USB socket holds 500 mA",
+};
+pub(crate) const LOW_AMPS: Limit = Limit {
+    attribute: "max_3v3_amps",
+    default: 0.05,
+    unit: "A",
+    source: "Arduino Uno R3, technical specifications: 50 mA for the 3.3V pin",
+};
+
+/// Of a bare `atmega328p`, which has no card.
+pub(super) const CHIP_LIMITS: &[Limit] = &[PIN_AMPS];
 
 pub(super) const CARD: ModelCard = ModelCard {
     equations: "ADC: code = floor(v * 1024 / Vref), held to 0 to 1023; v is sampled 1.5 steps of the ADC clock \
@@ -17,7 +48,7 @@ pub(super) const CARD: ModelCard = ModelCard {
         capacitor, so no crosstalk between channels; a source on AREF shorted to the reference inside and AREF as \
         an output of it; settling after a change of reference; the wait for the next edge of the ADC clock \
         before a conversion starts; auto trigger other than free running; the temperature sensor follows no \
-        temperature",
+        temperature; damage: too much current is told and nothing breaks",
     parameters: &[
         (
             "internal reference",
@@ -35,5 +66,6 @@ pub(super) const CARD: ModelCard = ModelCard {
             "the value of avr8js 0.21.1 for 25 degrees C",
         ),
     ],
+    limits: &[PIN_AMPS, CHIP_AMPS, USB_AMPS, LOW_AMPS],
     validation: Validation::Analytic,
 };

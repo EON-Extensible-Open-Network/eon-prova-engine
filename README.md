@@ -12,7 +12,8 @@ to WebAssembly, a browser. How it is put together:
 
 **Status: pre-alpha.** It runs compiled Arduino Uno programs: digital pins, timers, PWM, the
 serial port, analogRead, two boards joined by wires, and resistors, LEDs, push buttons,
-potentiometers and breadboards with static voltages and currents. On 27 programs (26 Arduino sketches and one hand-written) the emulated
+potentiometers and breadboards with static voltages and currents. Every part has limits that a project can change (power,
+current, reverse voltage); passing one gives a warning, and nothing breaks. On 27 programs (26 Arduino sketches and one hand-written) the emulated
 chip behaves as avr8js with our patches does (`oracle/`); that is a comparison with another
 simulator, not with a real board.
 

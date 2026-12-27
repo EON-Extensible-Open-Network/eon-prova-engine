@@ -1,19 +1,29 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 // SPDX-FileCopyrightText: 2026 EON contributors
 
-//! `led`: pins `A` and `C`, attributes `color` and `light_color`. A colour that has no junction of its own
+//! `led`: pins `A` and `C`, attributes `color`, `light_color`, `max_amps` and `max_reverse_volts`. A colour that has no junction of its own
 //! gets that of a near one and a [`crate::Notice::UnknownColor`]. Its current is element 0, positive from
 //! `A` to `C`; the light follows the ampere-seconds of it.
 
-use super::{ModelCard, Validation};
-use crate::kernel::{Conductor, Junction};
+use super::{Limit, ModelCard, Validation};
+use crate::kernel::{Conductor, ElementSpec, Junction};
 use crate::{Builder, LoadError};
 
-/// More than this as a mean between two view closings is reported.
-const MOST_AMPS: f64 = 0.02;
-/// More than this in reverse is reported: below the rated 5 V, so that a pin of 5 V is found, and above
-/// what a second LED the other way round can hold it to.
-const MOST_REVERSE: f64 = 4.0;
+/// As a mean between two view closings.
+const AMPS: Limit = Limit {
+    attribute: "max_amps",
+    default: 0.02,
+    unit: "A",
+    source: "estimated: the usual rating of a small LED",
+};
+/// Below the rated 5 V, so that a pin of 5 V is found, and above what a second LED the other way round can hold
+/// it to.
+const REVERSE: Limit = Limit {
+    attribute: "max_reverse_volts",
+    default: 4.0,
+    unit: "V",
+    source: "estimated: the usual rating is 5 V",
+};
 const EMISSION: f64 = 2.0;
 const OHMS: f64 = 12.0;
 
@@ -22,7 +32,8 @@ pub(super) const CARD: ModelCard = ModelCard {
     units: "V, A, ohm",
     assumptions: "27 degrees C; the light is proportional to the mean current",
     valid_range: "forward currents from 1 uA to about 100 mA",
-    not_modelled: "temperature, capacitance, reverse breakdown, spread between parts, damage",
+    not_modelled: "temperature, capacitance, reverse breakdown, spread between parts, \
+        damage: too much current or voltage is told and nothing breaks",
     parameters: &[
         ("forward voltage at 20 mA, red", "2.0 V", "estimated"),
         ("forward voltage at 20 mA, yellow", "2.1 V", "estimated"),
@@ -39,13 +50,8 @@ pub(super) const CARD: ModelCard = ModelCard {
             "estimated: with it a red LED has 1.9 V at 12.7 mA, as in design 14 (a)",
         ),
         ("Is", "from the forward voltage, n and Rs", "estimated"),
-        ("maximum mean current", "20 mA", "estimated"),
-        (
-            "reverse voltage that is reported",
-            "4 V",
-            "estimated: the usual rating is 5 V",
-        ),
     ],
+    limits: &[AMPS, REVERSE],
     validation: Validation::Ngspice { tolerance: "1e-4" },
 };
 
@@ -90,7 +96,11 @@ pub(crate) fn build(part: &mut Builder<'_>) -> Result<(), LoadError> {
         ohms: OHMS,
         breakdown: None,
     };
-    let what = Conductor::Junction(junction);
-    part.add_rated(["A", "C"], what, Some(MOST_AMPS), Some(MOST_REVERSE));
+    let element = ElementSpec {
+        most_amps: Some(part.limit(&AMPS)?),
+        most_reverse: Some(part.limit(&REVERSE)?),
+        ..ElementSpec::new(Conductor::Junction(junction), 0, 1)
+    };
+    part.add_rated(["A", "C"], element);
     Ok(())
 }

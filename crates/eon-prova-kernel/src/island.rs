@@ -19,12 +19,38 @@ pub struct ElementSpec {
     /// end of a source are `a`.
     pub a: u16,
     pub b: u16,
-    /// More amperes than this, as the mean between two view closings, are reported
-    /// ([`crate::Diagnostic::LED_OVER_CURRENT`]).
+    /// More amperes than this, as the mean between two view closings, are reported: of a junction as
+    /// [`crate::Diagnostic::LED_OVER_CURRENT`], of the others as [`crate::Diagnostic::PART_OVER_CURRENT`].
     pub most_amps: Option<f64>,
+    /// More heat than this, as the mean between two view closings, is reported
+    /// ([`crate::Diagnostic::PART_OVER_POWER`]).
+    pub most_heat: Option<Heat>,
     /// More volts than this from `b` to `a`, against a junction, are reported
     /// ([`crate::Diagnostic::REVERSED_PART`]).
     pub most_reverse: Option<f64>,
+}
+
+impl ElementSpec {
+    /// One that stands everything.
+    pub fn new(what: Conductor, a: u16, b: u16) -> ElementSpec {
+        ElementSpec {
+            what,
+            a,
+            b,
+            most_amps: None,
+            most_heat: None,
+            most_reverse: None,
+        }
+    }
+}
+
+/// What a resistor stands: `watts` in `ohms`. An element that is a piece of it, one side of a wiper, stands the
+/// same heat per ohm. So the limit is a mean square of its current, wherever the wiper is.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Heat {
+    pub watts: f64,
+    /// Of the whole resistor.
+    pub ohms: f64,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -95,6 +121,29 @@ fn mix(place: usize, input: Input) -> u64 {
     x ^ x >> 32
 }
 
+/// What is added up of the current of an element.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Sum {
+    /// Ampere-picoseconds, back and forth taken from each other.
+    Amps,
+    /// The same without regard to the direction.
+    Size,
+    /// Square amperes times picoseconds: the heat in each ohm.
+    Square,
+}
+
+impl Sum {
+    const ALL: [Sum; 3] = [Sum::Amps, Sum::Size, Sum::Square];
+
+    fn of(self, amps: f64) -> f64 {
+        match self {
+            Sum::Amps => amps,
+            Sum::Size => amps.abs(),
+            Sum::Square => amps * amps,
+        }
+    }
+}
+
 #[derive(Clone)]
 struct State {
     hash: u64,
@@ -125,8 +174,8 @@ pub(crate) struct Island {
     /// The state it is in since `since`; `None` before the first instant.
     now: Option<usize>,
     since: SimTime,
-    /// Ampere-picoseconds of the states that are forgotten, for each element of the circuit.
-    before: Vec<f64>,
+    /// Each sum of [`Sum`] over the states that are forgotten, for each element of the circuit.
+    before: Vec<[f64; 3]>,
 }
 
 /// What [`Island::settle`] has found.
@@ -152,7 +201,7 @@ impl Island {
         Island {
             hash: hash.fold(0, |a, b| a ^ b),
             most: (MOST_NUMBERS / numbers.max(1)).clamp(2, MOST_STATES),
-            before: vec![0.0; circuit.elements.len()],
+            before: vec![[0.0; 3]; circuit.elements.len()],
             states: Vec::new(),
             oldest: 0,
             now: None,
@@ -212,8 +261,10 @@ impl Island {
             self.now = Some(self.states.len() - 1);
         } else {
             let old = std::mem::replace(&mut self.states[self.oldest], state);
-            for (sum, amps) in self.before.iter_mut().zip(&old.solution.amps) {
-                *sum += amps * old.ps as f64;
+            for (sums, &amps) in self.before.iter_mut().zip(&old.solution.amps) {
+                for (sum, of) in sums.iter_mut().zip(Sum::ALL) {
+                    *sum += of.of(amps) * old.ps as f64;
+                }
             }
             self.now = Some(self.oldest);
             self.oldest = (self.oldest + 1) % self.most;
@@ -260,15 +311,20 @@ impl Island {
     /// be before the last change. Each state counts whole picoseconds, so nothing is lost however often
     /// the island changes.
     pub fn flowed(&self, element: u32, at: SimTime) -> f64 {
+        self.sum(Sum::Amps, element, at)
+    }
+
+    /// The same for another sum.
+    pub fn sum(&self, of: Sum, element: u32, at: SimTime) -> f64 {
         let e = element as usize;
-        let mut sum = self.before[e];
+        let mut sum = self.before[e][of as usize];
         for (n, state) in self.states.iter().enumerate() {
             let open = if self.now == Some(n) {
                 at.since(self.since).ps()
             } else {
                 0
             };
-            sum += state.solution.amps[e] * (state.ps + open) as f64;
+            sum += of.of(state.solution.amps[e]) * (state.ps + open) as f64;
         }
         sum
     }
@@ -346,17 +402,26 @@ mod tests {
         let mut work = Work::new(u64::MAX);
         let of = |n: u64| (n * 37 % 100) as f64 / 20.0;
         let mut first = Vec::new();
-        let (mut sum, mut now) = (0.0, 0.0);
+        let (mut sum, mut heat, mut now) = (0.0, 0.0, 0.0_f64);
         for n in 0..300 {
             island.set(0, volts(of(n)));
             let settled = island.settle(ps(1_000 * n * n), &mut work);
             // 64 of a hundred states in turn: each is gone before it comes again.
             assert_eq!(settled, Ok(Settled::Solved));
             assert_eq!(island.states(), (n as usize + 1).min(MOST_STATES));
-            sum += now * (1_000 * (2 * n).saturating_sub(1)) as f64;
+            let stay = (1_000 * (2 * n).saturating_sub(1)) as f64;
+            sum += now * stay;
+            heat += now * now * stay;
             now = island.amps(2);
             let flowed = island.flowed(2, ps(1_000 * n * n));
             assert!((flowed - sum).abs() <= 1e-12 * sum, "{flowed}, not {sum}");
+            let size = island.sum(Sum::Size, 2, ps(1_000 * n * n));
+            assert_eq!(flowed.to_bits(), size.to_bits());
+            let heated = island.sum(Sum::Square, 2, ps(1_000 * n * n));
+            assert!(
+                (heated - heat).abs() <= 1e-12 * heat,
+                "{heated}, not {heat}"
+            );
             let bits = [now.to_bits(), island.net(1).0.to_bits()];
             if n < 100 {
                 first.push(bits);
