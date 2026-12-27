@@ -25,13 +25,13 @@ pub(crate) const USB_AMPS: Limit = Limit {
     attribute: "max_5v_amps",
     default: 0.5,
     unit: "A",
-    source: "Arduino Uno R3, schematic: the fuse at the USB socket holds 500 mA",
+    source: "Bourns MF-MSMF050 datasheet, the fuse at the USB socket: holds 0.50 A",
 };
 pub(crate) const LOW_AMPS: Limit = Limit {
     attribute: "max_3v3_amps",
     default: 0.05,
     unit: "A",
-    source: "Arduino Uno R3, technical specifications: 50 mA for the 3.3V pin",
+    source: "estimated: 50 mA, Arduino's page not read",
 };
 
 /// Of a bare `atmega328p`, which has no card.

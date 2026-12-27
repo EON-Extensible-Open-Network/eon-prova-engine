@@ -14,7 +14,7 @@ pub(super) const AMPS: Limit = Limit {
     attribute: "max_amps",
     default: 0.02,
     unit: "A",
-    source: "estimated: the usual rating of a small LED",
+    source: "Kingbright WP7113ID datasheet allows 30 mA; 20 mA is our choice",
 };
 /// Below the rated 5 V, so that a pin of 5 V is found, and above what a second LED the other way round can hold
 /// it to.
@@ -22,7 +22,8 @@ pub(super) const REVERSE: Limit = Limit {
     attribute: "max_reverse_volts",
     default: 4.0,
     unit: "V",
-    source: "estimated: the usual rating is 5 V",
+    source:
+        "Kingbright WP7113ID datasheet is rated 5 V; 4 V is our choice, so that a 5 V pin is found",
 };
 const EMISSION: f64 = 2.0;
 const OHMS: f64 = 12.0;

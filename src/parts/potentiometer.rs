@@ -14,14 +14,23 @@ use crate::{Builder, LoadError};
 const END_OHMS: f64 = 1.0;
 
 /// Of the whole track. Each side of the wiper stands the same heat per ohm, so a short piece stands little.
-const WATTS: Limit = Limit {
+const ROTARY_WATTS: Limit = Limit {
     attribute: "max_watts",
-    default: 0.1,
+    default: 0.05,
     unit: "W",
-    source: "estimated: small carbon tracks are usually sold for 0.05 to 0.2 W",
+    source: "Bourns PTV09 datasheet, 9 mm rotary: 0.05 W",
+};
+/// The same for the slide one, by its travel of 30 mm.
+const SLIDE_WATTS: Limit = Limit {
+    attribute: "max_watts",
+    default: 0.2,
+    unit: "W",
+    source: "Bourns PTA datasheet, linear taper, 30 mm travel: 0.2 W",
 };
 
-pub(super) const CARD: ModelCard = ModelCard {
+/// The two differ in what they stand only.
+const fn card(limits: &'static [Limit]) -> ModelCard {
+    ModelCard {
     equations: "VCC to SIG: Re + (1 - p) * (R - 2 Re); SIG to GND: Re + p * (R - 2 Re); i = v / R of each",
     units: "V, A, ohm; p is the position, 0 to 1",
     assumptions: "a linear track; the wiper moves at once, one nanosecond after the control changes; \
@@ -37,9 +46,13 @@ pub(super) const CARD: ModelCard = ModelCard {
         ),
         ("Re, resistance at each end", "1 ohm", "estimated"),
     ],
-    limits: &[WATTS],
+    limits,
     validation: Validation::Analytic,
-};
+    }
+}
+
+pub(super) const CARD: ModelCard = card(&[ROTARY_WATTS]);
+pub(super) const SLIDE_CARD: ModelCard = card(&[SLIDE_WATTS]);
 
 const OHMS: Property = Property::new(
     "ohms",
@@ -75,7 +88,7 @@ pub(super) const ROTARY: Part = Part {
 pub(super) const SLIDE: Part = Part {
     kind: "slide-potentiometer",
     build: build_slide,
-    card: Some(&CARD),
+    card: Some(&SLIDE_CARD),
     pins: PINS,
     properties: &[
         OHMS,
@@ -95,18 +108,18 @@ pub(super) const SLIDE: Part = Part {
 };
 
 pub(crate) fn build(part: &mut Builder<'_>) -> Result<(), LoadError> {
-    track(part)
+    track(part, &ROTARY_WATTS)
 }
 
 pub(crate) fn build_slide(part: &mut Builder<'_>) -> Result<(), LoadError> {
     // Only changes how it is drawn.
     part.number("travel_m")?;
-    track(part)
+    track(part, &SLIDE_WATTS)
 }
 
-fn track(part: &mut Builder<'_>) -> Result<(), LoadError> {
+fn track(part: &mut Builder<'_>, most: &Limit) -> Result<(), LoadError> {
     let ohms = part.number("ohms")?;
-    let watts = part.limit(&WATTS)?;
+    let watts = part.limit(most)?;
     let position = part.number("position")?;
     let pins = part.pins();
     let track = Heat { watts, ohms };

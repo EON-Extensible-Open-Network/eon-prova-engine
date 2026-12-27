@@ -17,7 +17,7 @@ const AMPS: Limit = Limit {
     attribute: "max_amps",
     default: 0.05,
     unit: "A",
-    source: "estimated: the usual rating of a small tactile switch is 50 mA",
+    source: "Omron B3F datasheet: 1 to 50 mA at 3 to 24 V DC, resistive",
 };
 
 pub(super) const CARD: ModelCard = ModelCard {

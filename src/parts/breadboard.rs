@@ -10,9 +10,14 @@ use crate::{Builder, LoadError};
 /// Of one strip or rail. The kernel does not know the currents inside a net, so a host reckons them.
 const AMPS: Limit = Limit {
     attribute: "max_amps",
-    default: 1.0,
+    default: 2.0,
     unit: "A",
-    source: "estimated: the clips of such boards are usually sold for 1 A",
+    source: "BusBoard BB400 datasheet, a half board: 36 V, 2 A",
+};
+/// The other sizes, of which no maker's document was read.
+const AMPS_AS_HALF: Limit = Limit {
+    source: "estimated: as BB400",
+    ..AMPS
 };
 
 pub(super) const HALF_CARD: ModelCard = ModelCard {
@@ -41,7 +46,7 @@ pub(super) const FULL_CARD: ModelCard = ModelCard {
         ("columns", "63", "estimated: the usual board of 830 points"),
         ("holes of each rail", "50", "estimated: the usual board of 830 points"),
     ],
-    limits: &[AMPS],
+    limits: &[AMPS_AS_HALF],
     validation: Validation::Analytic,
 };
 
@@ -56,7 +61,7 @@ pub(super) const MINI_CARD: ModelCard = ModelCard {
         ("columns", "17", "estimated: the usual board of 170 points"),
         ("holes of each rail", "0", "estimated: the usual board of 170 points has no rails"),
     ],
-    limits: &[AMPS],
+    limits: &[AMPS_AS_HALF],
     validation: Validation::Analytic,
 };
 
@@ -118,6 +123,7 @@ fn strips((columns, rail): (u16, u16)) -> Vec<Vec<String>> {
 }
 
 fn add(board: &mut Builder<'_>, size: (u16, u16)) -> Result<(), LoadError> {
+    // The default is the same for every size; only its source differs.
     board.limit(&AMPS)?;
     let mut pins = Vec::new();
     let mut joins = Vec::new();
