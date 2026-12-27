@@ -3,7 +3,7 @@
 
 //! Meters on random circuits: they say what the kernel says at every moment, and change nothing.
 
-use crate::hostile::wild_netlist;
+use crate::hostile::{wild_netlist, BREAKS};
 use crate::toys::Random;
 use eon_prova_kernel::{
     Figures, Kernel, MeterError, MeterReading, MeterSpec, NetIx, Options, PartIx, RunStatus,
@@ -21,14 +21,16 @@ fn span(random: &mut Random) -> Span {
     Span::from_ps(random.next() >> (24 + random.below(40)))
 }
 
-fn kernel(seed: u64, one_group: bool) -> Option<Kernel> {
+/// A chip that breaks the rules may do so in another way when it is cut elsewhere.
+const NEVER: [usize; 2] = [usize::MAX; 2];
+
+fn kernel(seed: u64, one_group: bool, breaks: [usize; 2]) -> Option<Kernel> {
     let options = Options {
         trace: TraceMode::Hash,
         one_group,
         ..Options::default()
     };
-    // A chip that breaks the rules may do so in another way when it is cut elsewhere.
-    let netlist = wild_netlist(&mut Random(seed), true, [usize::MAX; 2]);
+    let netlist = wild_netlist(&mut Random(seed), true, breaks);
     Kernel::new(netlist, &options).ok()
 }
 
@@ -150,7 +152,7 @@ fn close(a: &Figures, b: &Figures, amps: f64) -> bool {
 fn on_random_circuits_they_say_what_the_kernel_says_and_change_nothing() {
     let (mut finished, mut shared) = (0, 0);
     for seed in 0..4_000 {
-        let Some(mut plain) = kernel(seed, false) else {
+        let Some(mut plain) = kernel(seed, false, NEVER) else {
             continue;
         };
         let specs = everything(&plain);
@@ -159,7 +161,7 @@ fn on_random_circuits_they_say_what_the_kernel_says_and_change_nothing() {
         }
         finished += 1;
         let metered = |one_group, cut| {
-            let mut kernel = kernel(seed, one_group).unwrap();
+            let mut kernel = kernel(seed, one_group, NEVER).unwrap();
             kernel.start_meters(&specs, WINDOW).unwrap();
             // The meters are work as well.
             assert!(run(&mut kernel, seed, u64::MAX, cut), "seed {seed}");
@@ -188,8 +190,10 @@ fn on_random_circuits_they_say_what_the_kernel_says_and_change_nothing() {
 #[test]
 fn they_are_asked_for_and_ended_at_any_time() {
     let mut tried = 0;
-    for seed in 0..300 {
-        let Some(mut kernel) = kernel(seed, false) else {
+    // Also with chips that break the rules and circuits that cannot go on.
+    for seed in 0..600 {
+        let breaks = if seed % 2 == 0 { NEVER } else { BREAKS };
+        let Some(mut kernel) = kernel(seed, false, breaks) else {
             continue;
         };
         let specs = everything(&kernel);
@@ -235,7 +239,7 @@ fn they_are_asked_for_and_ended_at_any_time() {
 
 #[test]
 fn a_wrong_question_is_refused() {
-    let mut kernel = (0..).find_map(|seed| kernel(seed, false)).unwrap();
+    let mut kernel = (0..).find_map(|seed| kernel(seed, false, NEVER)).unwrap();
     let specs = everything(&kernel);
     let element = MeterSpec::Element(PartIx(77), 0);
     let mut start = |specs: &[MeterSpec], window| kernel.start_meters(specs, window);

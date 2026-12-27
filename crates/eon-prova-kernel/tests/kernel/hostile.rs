@@ -287,7 +287,7 @@ fn wild_elements(random: &mut Random, pins: usize) -> Vec<ElementSpec> {
 }
 
 /// One in so many actions of a chip breaks a rule: most of them do, or few.
-const BREAKS: [usize; 2] = [100, 10_000];
+pub const BREAKS: [usize; 2] = [100, 10_000];
 
 pub fn wild_netlist(random: &mut Random, elements: bool, breaks: [usize; 2]) -> Netlist {
     let mut netlist = Netlist::default();

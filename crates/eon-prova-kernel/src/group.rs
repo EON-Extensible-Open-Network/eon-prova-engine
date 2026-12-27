@@ -478,7 +478,9 @@ impl Group {
         if self.failed.is_some() {
             return;
         }
-        self.meter(t, work);
+        if self.meters.is_some() {
+            self.meter(t, work);
+        }
         // react
         self.tell_chips(t, cores);
         let mut woken = take(&mut self.scratch.woken);
