@@ -22,25 +22,33 @@ use eon_prova_kernel::{
 use eon_prova_time::{SimTime, Span};
 use std::collections::VecDeque;
 
-pub(crate) fn build(board: &mut Builder<'_>) -> Result<(), LoadError> {
-    board.choice("power", &["usb"])?;
-    // "auto" follows the program; a number behaves as a monitor that is set to it.
-    let baud = board.number_or("baud", "auto", 50.0, 2_000_000.0)?;
-    let metal = |name: &str, role| PinSpec {
+fn metal(name: &str, role: PinRole) -> PinSpec {
+    PinSpec {
         name: name.into(),
         role,
         sense: None,
-    };
+    }
+}
+
+/// The pins of the board itself.
+pub(crate) fn header() -> Vec<PinSpec> {
     let mut header: Vec<PinSpec> = PORTS.map(|(name, _)| metal(name, PinRole::Io)).to_vec();
+    header.extend(["RESET", "AREF", "VIN", "A4.2", "A5.2"].map(|n| metal(n, PinRole::Io)));
+    header.extend(["GND.1", "GND.2", "GND.3"].map(|n| metal(n, PinRole::Rail(0.0))));
+    header.extend(["5V", "IOREF"].map(|n| metal(n, PinRole::Rail(5.0))));
+    header.push(metal("3.3V", PinRole::Rail(3.3)));
+    header
+}
+
+pub(crate) fn build(board: &mut Builder<'_>) -> Result<(), LoadError> {
+    board.choice("power")?;
+    let baud = board.number_or("baud")?;
+    let header = header();
     let same = |header: &[PinSpec], names: &[&str]| -> Vec<u16> {
         let numbers = (0_u16..).zip(header);
         let mine = numbers.filter(|(_, pin)| names.contains(&pin.name.as_str()));
         mine.map(|(number, _)| number).collect()
     };
-    header.extend(["RESET", "AREF", "VIN", "A4.2", "A5.2"].map(|n| metal(n, PinRole::Io)));
-    header.extend(["GND.1", "GND.2", "GND.3"].map(|n| metal(n, PinRole::Rail(0.0))));
-    header.extend(["5V", "IOREF"].map(|n| metal(n, PinRole::Rail(5.0))));
-    header.push(metal("3.3V", PinRole::Rail(3.3)));
     let joins = vec![
         same(&header, &["GND.1", "GND.2", "GND.3"]),
         same(&header, &["5V", "IOREF"]),

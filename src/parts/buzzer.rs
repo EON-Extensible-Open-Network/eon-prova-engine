@@ -9,10 +9,9 @@
 //! Views: 0 is the frequency in hertz, 0 while it is silent; 1 is high while it sounds. Both come from the
 //! times at which the voltage of `2` above `1` rises, so it sounds with its pins either way round.
 
-use super::{Limit, ModelCard, Validation};
+use super::{Limit, ModelCard, Part, Pins, Property, Validation, View, What};
 use crate::kernel::{
-    Behaviour, Causes, Conductor, Ctx, Delay, ElementSpec, Level, Of, PartSpec, PinRole, PinSpec,
-    Sense, ViewWriter,
+    Behaviour, Causes, Conductor, Ctx, Delay, ElementSpec, Level, Of, PartSpec, Sense, ViewWriter,
 };
 use crate::{Builder, LoadError};
 use eon_prova_time::{SimTime, Span};
@@ -52,25 +51,51 @@ pub(super) const CARD: ModelCard = ModelCard {
     validation: Validation::Analytic,
 };
 
+pub(super) const PART: Part = Part {
+    kind: "buzzer",
+    build,
+    card: Some(&CARD),
+    pins: Pins::Named(&["1", "2"]),
+    properties: &[Property::new(
+        "volume",
+        What::Number {
+            default: 1.0,
+            least: 0.0,
+            most: 1.0,
+            unit: "",
+        },
+    )
+    .idle()],
+    views: &[
+        View {
+            name: "hertz",
+            unit: Some("Hz"),
+        },
+        View {
+            name: "sounds",
+            unit: None,
+        },
+    ],
+};
+
 pub(crate) fn build(part: &mut Builder<'_>) -> Result<(), LoadError> {
     // Only how loud it is played.
-    part.number("volume", 1.0, 0.0, 1.0)?;
+    part.number("volume")?;
     let most = part.limit(&AMPS)?;
     let sense = Some(Sense {
         fall: 0.8,
         rise: 2.0,
         of: Of::Volts,
     });
-    let pins = ["1", "2"].map(|name| PinSpec {
-        name: name.into(),
-        role: PinRole::Io,
-        sense,
-    });
+    let mut pins = part.pins();
+    for pin in &mut pins {
+        pin.sense = sense;
+    }
     let disc = ElementSpec {
         most_amps: Some(most),
         ..ElementSpec::new(Conductor::Resistor(OHMS), 1, 0)
     };
-    let buzzer = PartSpec::behaviour(part.id(), pins.into(), Box::new(Buzzer::default()));
+    let buzzer = PartSpec::behaviour(part.id(), pins, Box::new(Buzzer::default()));
     part.add(buzzer.elements(vec![disc]));
     Ok(())
 }

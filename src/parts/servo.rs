@@ -11,10 +11,9 @@
 //! Views: 0 is the angle now and 1 the target, both in degrees; 2 is high while `V+` is at least 4 V above `GND`.
 //! While it turns, the angle is that of at most 10 ms ago.
 
-use super::{ModelCard, Validation};
+use super::{ModelCard, Part, Pins, Property, Validation, View, What};
 use crate::kernel::{
-    Behaviour, Causes, Conductor, Ctx, Delay, ElementSpec, Level, Of, PartSpec, PinRole, PinSpec,
-    Sense, ViewWriter,
+    Behaviour, Causes, Conductor, Ctx, Delay, ElementSpec, Level, Of, PartSpec, Sense, ViewWriter,
 };
 use crate::{Builder, LoadError};
 use eon_prova_time::{SimTime, Span};
@@ -66,26 +65,46 @@ pub(super) const CARD: ModelCard = ModelCard {
     validation: Validation::Analytic,
 };
 
+pub(super) const PART: Part = Part {
+    kind: "servo",
+    build,
+    card: Some(&CARD),
+    pins: Pins::Named(&["PWM", "V+", "GND"]),
+    properties: &[
+        Property::new("horn", What::Text("")).idle(),
+        Property::new("horn_color", What::Text("")).idle(),
+    ],
+    views: &[
+        View {
+            name: "angle",
+            unit: Some("deg"),
+        },
+        View {
+            name: "target",
+            unit: Some("deg"),
+        },
+        View {
+            name: "powered",
+            unit: None,
+        },
+    ],
+};
+
 pub(crate) fn build(part: &mut Builder<'_>) -> Result<(), LoadError> {
     // Only change how it is drawn.
-    part.text("horn", "")?;
-    part.text("horn_color", "")?;
-    let pin = |name: &str, fall, rise| PinSpec {
-        name: name.into(),
-        role: PinRole::Io,
-        sense: Some(Sense {
+    part.word("horn")?;
+    part.word("horn_color")?;
+    // The supply pins are not rails: they may come through a switch or from a pin. Their levels only wake
+    // the servo when its supply may have changed.
+    let edges = [(0.8, 2.0), (LEAST_VOLTS - 1e-3, LEAST_VOLTS), (0.8, 2.0)];
+    let mut pins = part.pins();
+    for (pin, (fall, rise)) in pins.iter_mut().zip(edges) {
+        pin.sense = Some(Sense {
             fall,
             rise,
             of: Of::Volts,
-        }),
-    };
-    // The supply pins are not rails: they may come through a switch or from a pin. Their levels only wake
-    // the servo when its supply may have changed.
-    let pins = vec![
-        pin("PWM", 0.8, 2.0),
-        pin("V+", LEAST_VOLTS - 1e-3, LEAST_VOLTS),
-        pin("GND", 0.8, 2.0),
-    ];
+        });
+    }
     let load = ElementSpec::new(
         Conductor::Resistor(STANDING_OHMS),
         SUPPLY.into(),

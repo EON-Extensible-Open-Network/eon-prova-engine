@@ -78,6 +78,10 @@ fn port_of(pin: usize) -> Option<(u8, u8)> {
     None
 }
 
+pub(crate) fn pin_names() -> Vec<String> {
+    pins().into_iter().map(|pin| pin.name).collect()
+}
+
 fn pins() -> Vec<PinSpec> {
     let sense = Some(Sense {
         fall: 0.3,

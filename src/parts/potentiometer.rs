@@ -6,15 +6,12 @@
 //! element 1 from `SIG` to `GND`, their currents positive downwards. The control `position` moves the wiper
 //! while it runs: 0 is the end at `GND`, 1 the end at `VCC`.
 
-use super::{Limit, ModelCard, Validation};
-use crate::kernel::{
-    Behaviour, Causes, Conductor, Ctx, Delay, ElementSpec, Heat, PartSpec, PinRole, PinSpec,
-};
+use super::{Limit, ModelCard, Part, Pins, Property, Validation, What};
+use crate::kernel::{Behaviour, Causes, Conductor, Ctx, Delay, ElementSpec, Heat, PartSpec};
 use crate::{Builder, LoadError};
 
 /// What stays between the wiper and an end that it touches.
 const END_OHMS: f64 = 1.0;
-const OHMS: f64 = 10_000.0;
 
 /// Of the whole track. Each side of the wiper stands the same heat per ohm, so a short piece stands little.
 const WATTS: Limit = Limit {
@@ -44,25 +41,74 @@ pub(super) const CARD: ModelCard = ModelCard {
     validation: Validation::Analytic,
 };
 
+const OHMS: Property = Property::new(
+    "ohms",
+    What::Number {
+        default: 10_000.0,
+        least: 10.0,
+        most: 1e8,
+        unit: "ohm",
+    },
+);
+const POSITION: Property = Property::new(
+    "position",
+    What::Number {
+        default: 0.0,
+        least: 0.0,
+        most: 1.0,
+        unit: "",
+    },
+)
+.live();
+
+const PINS: Pins = Pins::Named(&["GND", "SIG", "VCC"]);
+
+pub(super) const ROTARY: Part = Part {
+    kind: "potentiometer",
+    build,
+    card: Some(&CARD),
+    pins: PINS,
+    properties: &[OHMS, POSITION],
+    views: &[],
+};
+
+pub(super) const SLIDE: Part = Part {
+    kind: "slide-potentiometer",
+    build: build_slide,
+    card: Some(&CARD),
+    pins: PINS,
+    properties: &[
+        OHMS,
+        POSITION,
+        Property::new(
+            "travel_m",
+            What::Number {
+                default: 0.03,
+                least: 0.0,
+                most: 10.0,
+                unit: "m",
+            },
+        )
+        .idle(),
+    ],
+    views: &[],
+};
+
 pub(crate) fn build(part: &mut Builder<'_>) -> Result<(), LoadError> {
     track(part)
 }
 
 pub(crate) fn build_slide(part: &mut Builder<'_>) -> Result<(), LoadError> {
     // Only changes how it is drawn.
-    part.number("travel_m", 0.03, 0.0, 10.0)?;
+    part.number("travel_m")?;
     track(part)
 }
 
 fn track(part: &mut Builder<'_>) -> Result<(), LoadError> {
-    let ohms = part.number("ohms", OHMS, 10.0, 1e8)?;
+    let ohms = part.number("ohms")?;
     let watts = part.limit(&WATTS)?;
-    let position = part.number("position", 0.0, 0.0, 1.0)?;
-    let pins = ["GND", "SIG", "VCC"].map(|name| PinSpec {
-        name: name.into(),
-        role: PinRole::Io,
-        sense: None,
-    });
+    let position = part.number("position")?;
+    let pins = part.pins();
     let track = Heat { watts, ohms };
     let halves = [(2, 1), (1, 0)].into_iter().zip(halves(ohms, position));
     let elements = halves.map(|((a, b), ohms)| ElementSpec {
@@ -71,7 +117,7 @@ fn track(part: &mut Builder<'_>) -> Result<(), LoadError> {
     });
     let elements = elements.collect();
     let wiper = Box::new(Potentiometer { ohms });
-    let track = PartSpec::behaviour(part.id(), pins.into(), wiper);
+    let track = PartSpec::behaviour(part.id(), pins, wiper);
     part.add(track.elements(elements).controls(vec![position]));
     part.control("position", "", 0);
     Ok(())

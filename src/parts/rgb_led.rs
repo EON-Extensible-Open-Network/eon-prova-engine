@@ -7,8 +7,8 @@
 //! common, and the light of each follows the ampere-seconds of its own. The limits are those of each
 //! junction; which one is over them is told by the pins of the warning.
 
-use super::{led, ModelCard, Validation};
-use crate::kernel::{Conductor, ElementSpec, PartSpec, PinRole, PinSpec};
+use super::{led, ModelCard, Part, Pins, Property, Validation, What};
+use crate::kernel::{Conductor, ElementSpec, PartSpec};
 use crate::{Builder, LoadError};
 
 const COM: u16 = 3;
@@ -37,15 +37,20 @@ pub(super) const CARD: ModelCard = ModelCard {
     validation: Validation::NotValidated,
 };
 
+pub(super) const PART: Part = Part {
+    kind: "rgb-led",
+    build,
+    card: Some(&CARD),
+    pins: Pins::Named(&["R", "G", "B", "COM"]),
+    properties: &[Property::new("common", What::Choice(&["anode", "cathode"]))],
+    views: &[],
+};
+
 pub(crate) fn build(part: &mut Builder<'_>) -> Result<(), LoadError> {
-    let anode = part.choice("common", &["anode", "cathode"])? == "anode";
+    let anode = part.choice("common")? == "anode";
     let amps = part.limit(&led::AMPS)?;
     let reverse = part.limit(&led::REVERSE)?;
-    let pins = ["R", "G", "B", "COM"].map(|name| PinSpec {
-        name: name.into(),
-        role: PinRole::Io,
-        sense: None,
-    });
+    let pins = part.pins();
     let dies = ["red", "green", "blue"].into_iter().zip(0..);
     let dies = dies.map(|(color, pin)| {
         let (a, b) = if anode { (COM, pin) } else { (pin, COM) };
@@ -56,7 +61,7 @@ pub(crate) fn build(part: &mut Builder<'_>) -> Result<(), LoadError> {
         }
     });
     let dies = dies.collect();
-    let metal = PartSpec::metal(part.id(), pins.into(), Vec::new());
+    let metal = PartSpec::metal(part.id(), pins, Vec::new());
     part.add(metal.elements(dies));
     Ok(())
 }

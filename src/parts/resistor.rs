@@ -3,7 +3,7 @@
 
 //! `resistor`: pins `1` and `2`, attributes `ohms` and `max_watts`. Its current is element 0, positive from `1` to `2`.
 
-use super::{Limit, ModelCard, Validation};
+use super::{Limit, ModelCard, Part, Pins, Property, Validation, What};
 use crate::kernel::{Conductor, ElementSpec, Heat};
 use crate::{Builder, LoadError};
 
@@ -31,15 +31,29 @@ pub(super) const CARD: ModelCard = ModelCard {
     validation: Validation::Ngspice { tolerance: "1e-4" },
 };
 
-pub(crate) fn build(part: &mut Builder<'_>) -> Result<(), LoadError> {
-    let ohms = part.number("ohms", 1000.0, 1e-3, 1e12)?;
-    let watts = part.limit(&WATTS)?;
-    part.add_rated(
-        ["1", "2"],
-        ElementSpec {
-            most_heat: Some(Heat { watts, ohms }),
-            ..ElementSpec::new(Conductor::Resistor(ohms), 0, 1)
+pub(super) const PART: Part = Part {
+    kind: "resistor",
+    build,
+    card: Some(&CARD),
+    pins: Pins::Named(&["1", "2"]),
+    properties: &[Property::new(
+        "ohms",
+        What::Number {
+            default: 1000.0,
+            least: 1e-3,
+            most: 1e12,
+            unit: "ohm",
         },
-    );
+    )],
+    views: &[],
+};
+
+pub(crate) fn build(part: &mut Builder<'_>) -> Result<(), LoadError> {
+    let ohms = part.number("ohms")?;
+    let watts = part.limit(&WATTS)?;
+    part.add_rated(ElementSpec {
+        most_heat: Some(Heat { watts, ohms }),
+        ..ElementSpec::new(Conductor::Resistor(ohms), 0, 1)
+    });
     Ok(())
 }

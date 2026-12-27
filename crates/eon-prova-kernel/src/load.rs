@@ -102,6 +102,15 @@ impl PartSpec {
         }
     }
 
+    pub fn id(&self) -> &str {
+        &self.id
+    }
+
+    /// The names of its pins, in the order of their numbers.
+    pub fn pin_names(&self) -> impl Iterator<Item = &str> {
+        self.pins.iter().map(|pin| pin.name.as_str())
+    }
+
     #[must_use]
     pub fn joined(mut self, joins: Vec<Vec<u16>>) -> PartSpec {
         self.joins = joins;

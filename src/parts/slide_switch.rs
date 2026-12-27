@@ -7,10 +7,8 @@
 //! `left`, anything else `right`. It breaks before it makes, so `1` is never joined to `3`. `bounce` changes
 //! nothing here.
 
-use super::{Limit, ModelCard, Validation};
-use crate::kernel::{
-    Behaviour, Causes, Conductor, Ctx, Delay, ElementSpec, PartSpec, PinRole, PinSpec,
-};
+use super::{Limit, ModelCard, Part, Pins, Property, Validation, What};
+use crate::kernel::{Behaviour, Causes, Conductor, Ctx, Delay, ElementSpec, PartSpec};
 use crate::{Builder, LoadError};
 use eon_prova_time::Span;
 
@@ -47,21 +45,38 @@ pub(super) const CARD: ModelCard = ModelCard {
     validation: Validation::Analytic,
 };
 
+pub(super) const PART: Part = Part {
+    kind: "slide-switch",
+    build,
+    card: Some(&CARD),
+    pins: Pins::Named(&["1", "2", "3"]),
+    properties: &[
+        Property::new("position", What::Choice(&["left", "right"])).live(),
+        Property::new(
+            "bounce",
+            What::Number {
+                default: 0.0,
+                least: 0.0,
+                most: 1.0,
+                unit: "",
+            },
+        )
+        .idle(),
+    ],
+    views: &[],
+};
+
 pub(crate) fn build(part: &mut Builder<'_>) -> Result<(), LoadError> {
-    let right = part.choice("position", &["left", "right"])? == "right";
-    part.number("bounce", 0.0, 0.0, 1.0)?;
+    let right = part.choice("position")? == "right";
+    part.number("bounce")?;
     let most = part.limit(&AMPS)?;
-    let pins = ["1", "2", "3"].map(|name| PinSpec {
-        name: name.into(),
-        role: PinRole::Io,
-        sense: None,
-    });
+    let pins = part.pins();
     let contacts = [(0, !right), (2, right)].map(|(to, closed)| ElementSpec {
         most_amps: Some(most),
         ..ElementSpec::new(Conductor::Switch { ohms: OHMS, closed }, 1, to)
     });
     let slider = Box::new(Slider { right });
-    let switch = PartSpec::behaviour(part.id(), pins.into(), slider);
+    let switch = PartSpec::behaviour(part.id(), pins, slider);
     let position = f64::from(u8::from(right));
     part.add(switch.elements(contacts.into()).controls(vec![position]));
     part.control("position", "", 0);

@@ -5,10 +5,8 @@
 //! of metal. A switch joins 1 and 2; it is element 0, its current positive from 1 to 2. The control
 //! `pressed` closes it unless it is 0. Attributes `color`, `key` and `bounce` change nothing here.
 
-use super::{Limit, ModelCard, Validation};
-use crate::kernel::{
-    Behaviour, Causes, Conductor, Ctx, Delay, ElementSpec, PartSpec, PinRole, PinSpec,
-};
+use super::{Limit, ModelCard, Part, Pins, Property, Validation, What};
+use crate::kernel::{Behaviour, Causes, Conductor, Ctx, Delay, ElementSpec, PartSpec};
 use crate::{Builder, LoadError};
 
 /// Closed, from leg 1 to leg 2.
@@ -38,15 +36,40 @@ pub(super) const CARD: ModelCard = ModelCard {
     validation: Validation::Analytic,
 };
 
+const PROPERTIES: &[Property] = &[
+    Property::new("color", What::Text("")).idle(),
+    Property::new("key", What::Text("")).idle(),
+    Property::new(
+        "bounce",
+        What::Number {
+            default: 0.0,
+            least: 0.0,
+            most: 1.0,
+            unit: "",
+        },
+    )
+    .idle(),
+];
+
+const fn part(kind: &'static str) -> Part {
+    Part {
+        kind,
+        build,
+        card: Some(&CARD),
+        pins: Pins::Named(&["1.l", "1.r", "2.l", "2.r"]),
+        properties: PROPERTIES,
+        views: &[],
+    }
+}
+
+pub(super) const SMALL: Part = part("pushbutton-6mm");
+pub(super) const LARGE: Part = part("pushbutton");
+
 pub(crate) fn build(part: &mut Builder<'_>) -> Result<(), LoadError> {
-    part.text("color", "")?;
-    part.text("key", "")?;
-    part.number("bounce", 0.0, 0.0, 1.0)?;
-    let pins = ["1.l", "1.r", "2.l", "2.r"].map(|name| PinSpec {
-        name: name.into(),
-        role: PinRole::Io,
-        sense: None,
-    });
+    part.word("color")?;
+    part.word("key")?;
+    part.number("bounce")?;
+    let pins = part.pins();
     let contact = ElementSpec {
         most_amps: Some(part.limit(&AMPS)?),
         ..ElementSpec::new(
@@ -58,7 +81,7 @@ pub(crate) fn build(part: &mut Builder<'_>) -> Result<(), LoadError> {
             2,
         )
     };
-    let button = PartSpec::behaviour(part.id(), pins.into(), Box::new(Button));
+    let button = PartSpec::behaviour(part.id(), pins, Box::new(Button));
     let button = button.joined(vec![vec![0, 1], vec![2, 3]]);
     part.add(button.elements(vec![contact]).controls(vec![0.0]));
     part.control("pressed", "", 0);

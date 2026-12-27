@@ -100,15 +100,15 @@ impl Simulation {
                 unsupported(&mut assembly, &spec.id, &circuit.connections);
                 continue;
             }
-            let build = library
+            let kind = library
                 .get(&spec.kind)
                 .ok_or_else(|| LoadError::UnknownType {
                     part: spec.id.clone(),
                     kind: spec.kind.clone(),
                 })?;
             let program = programs.remove(spec.id.as_str());
-            let mut builder = Builder::new(spec, program, &mut assembly);
-            build(&mut builder)?;
+            let mut builder = Builder::new(spec, kind.about, program, &mut assembly);
+            (kind.build)(&mut builder)?;
             builder.finish()?;
             if assembly.cores > limits.cores {
                 return too_many("chips", limits.cores);

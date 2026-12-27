@@ -23,9 +23,9 @@ mod rng;
 use eon_prova_engine::firmware::{read, Format, Image, Segment, Target};
 use eon_prova_engine::kernel::LoadError as KernelError;
 use eon_prova_engine::{
-    limits, AttrValue, Circuit, Control, ControlValue, FrameMark, InputError, Limits, LoadError,
-    Options, PartIx, PartLibrary, PartSpec, PinRef, RunStatus, SimTime, Simulation, Span,
-    TraceMode, Work,
+    limits, parts, AttrValue, Circuit, Control, ControlValue, FrameMark, InputError, Limits,
+    LoadError, Options, PartIx, PartLibrary, PartSpec, PinRef, RunStatus, SimTime, Simulation,
+    Span, TraceMode, Work,
 };
 use rng::Random;
 use std::collections::BTreeMap;
@@ -163,6 +163,21 @@ fn with_analog(random: &mut Random, circuit: &mut Circuit) {
     }
 }
 
+/// The parts that the other makers put into a circuit.
+const OWN: [&str; 11] = [
+    "arduino-uno-r3",
+    "atmega328p",
+    "resistor",
+    "led",
+    "pushbutton-6mm",
+    "pushbutton",
+    "potentiometer",
+    "slide-potentiometer",
+    "breadboard-half",
+    "breadboard-full",
+    "breadboard-mini",
+];
+
 /// The other small parts, with their pins anywhere on the boards and now and then a value that is none. They
 /// have the names of the potentiometers, so that `turn` moves what can be moved.
 fn with_small(random: &mut Random, circuit: &mut Circuit) {
@@ -173,18 +188,12 @@ fn with_small(random: &mut Random, circuit: &mut Circuit) {
         .map(|p| p.id.clone())
         .collect();
     for name in ["x", "y"] {
-        type Small = (
-            &'static str,
-            &'static [&'static str],
-            &'static [&'static str],
-        );
-        const KINDS: [Small; 4] = [
-            ("slide-switch", &["1", "2", "3"], &["position", "bounce"]),
-            ("rgb-led", &["R", "G", "B", "COM"], &["common"]),
-            ("buzzer", &["1", "2"], &["volume"]),
-            ("servo", &["PWM", "V+", "GND"], &["horn", "horn_color"]),
-        ];
-        let (kind, pins, attributes) = random.pick(&KINDS);
+        // Every part that has no maker of its own here, with its pins and attributes as it describes them.
+        let others: Vec<_> = parts().iter().filter(|p| !OWN.contains(&p.kind)).collect();
+        let small = random.pick(&others);
+        let kind = small.kind;
+        let pins = small.pins.names();
+        let attributes: Vec<&str> = small.properties.iter().map(|p| p.name).collect();
         let mut part = PartSpec::new(name, kind);
         while random.one_in(10) {
             let value = match random.below(4) {
@@ -196,13 +205,13 @@ fn with_small(random: &mut Random, circuit: &mut Circuit) {
                         .into(),
                 ),
             };
-            part = part.with(random.pick(attributes), value);
+            part = part.with(random.pick(&attributes), value);
         }
         circuit.parts.push(part);
         if boards.is_empty() {
             continue;
         }
-        for pin in pins {
+        for pin in &pins {
             let board = &boards[random.below(boards.len() as u64) as usize];
             if !random.one_in(6) {
                 let header = PinRef::new(board, random.pick(&BOARD_PINS));

@@ -4,7 +4,7 @@
 //! The card of `arduino-uno-r3`, for what of it is a model of voltages, the analog converter, and its limits. The board itself
 //! is built in `src/uno.rs`.
 
-use super::{Limit, ModelCard, Validation};
+use super::{Limit, ModelCard, Part, Pins, Property, Validation, What};
 
 const MAXIMUM: &str = "ATmega328P datasheet, Absolute Maximum Ratings";
 pub(crate) const PIN_AMPS: Limit = Limit {
@@ -68,4 +68,55 @@ pub(super) const CARD: ModelCard = ModelCard {
     ],
     limits: &[PIN_AMPS, CHIP_AMPS, USB_AMPS, LOW_AMPS],
     validation: Validation::Analytic,
+};
+
+const CLOCK_HZ: Property = Property::new(
+    "clock_hz",
+    What::Number {
+        default: 16e6,
+        least: 32e3,
+        most: 32e6,
+        unit: "Hz",
+    },
+);
+const CLOCK_PPM: Property = Property::new(
+    "clock_ppm",
+    What::Number {
+        default: 0.0,
+        least: -200e3,
+        most: 200e3,
+        unit: "ppm",
+    },
+);
+
+pub(super) const PART: Part = Part {
+    kind: "arduino-uno-r3",
+    build: crate::uno::build,
+    card: Some(&CARD),
+    pins: Pins::Rule(|| crate::uno::header().into_iter().map(|p| p.name).collect()),
+    properties: &[
+        Property::new("power", What::Choice(&["usb"])).idle(),
+        // "auto" follows the program; a number behaves as a monitor that is set to it.
+        Property::new(
+            "baud",
+            What::NumberOr {
+                word: "auto",
+                least: 50.0,
+                most: 2_000_000.0,
+                unit: "Bd",
+            },
+        ),
+        CLOCK_HZ,
+        CLOCK_PPM,
+    ],
+    views: &[],
+};
+
+pub(super) const CHIP: Part = Part {
+    kind: "atmega328p",
+    build: |chip| chip.add_atmega328p(""),
+    card: None,
+    pins: Pins::Rule(crate::atmega328p::pin_names),
+    properties: &[CLOCK_HZ, CLOCK_PPM],
+    views: &[],
 };

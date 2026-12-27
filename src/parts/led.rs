@@ -5,7 +5,7 @@
 //! gets that of a near one and a [`crate::Notice::UnknownColor`]. Its current is element 0, positive from
 //! `A` to `C`; the light follows the ampere-seconds of it.
 
-use super::{Limit, ModelCard, Validation};
+use super::{Limit, ModelCard, Part, Pins, Property, Validation, What};
 use crate::kernel::{Conductor, ElementSpec, Junction};
 use crate::{Builder, LoadError};
 
@@ -92,20 +92,32 @@ pub(super) fn junction(color: &str) -> Junction {
     }
 }
 
+pub(super) const PART: Part = Part {
+    kind: "led",
+    build,
+    card: Some(&CARD),
+    pins: Pins::Named(&["A", "C"]),
+    properties: &[
+        Property::new("color", What::Text("red")),
+        Property::new("light_color", What::Text("")).idle(),
+    ],
+    views: &[],
+};
+
 pub(crate) fn build(part: &mut Builder<'_>) -> Result<(), LoadError> {
-    let given = part.text("color", "red")?;
+    let given = part.word("color")?;
     let (color, own) = junction_of(given);
     if !own {
         part.unknown_color(given, color);
     }
     // Only changes how it is drawn.
-    part.text("light_color", "")?;
+    part.word("light_color")?;
     let junction = junction(color);
     let element = ElementSpec {
         most_amps: Some(part.limit(&AMPS)?),
         most_reverse: Some(part.limit(&REVERSE)?),
         ..ElementSpec::new(Conductor::Junction(junction), 0, 1)
     };
-    part.add_rated(["A", "C"], element);
+    part.add_rated(element);
     Ok(())
 }

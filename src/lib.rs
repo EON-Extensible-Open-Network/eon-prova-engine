@@ -56,5 +56,8 @@ pub use eon_prova_kernel::{
 pub use eon_prova_time::{Clock, Freq, SimTime, Span};
 pub use library::{Build, Builder, PartLibrary};
 pub use meters::{Metered, Power};
-pub use parts::{limits, model_card, Limit, ModelCard, Validation};
+pub use parts::{
+    describe, limits, model_card, parts, Limit, ModelCard, Part, Pins, Property, Validation, View,
+    What,
+};
 pub use simulation::{Control, PinReading, Simulation, StreamId};
