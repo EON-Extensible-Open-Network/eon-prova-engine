@@ -2,14 +2,15 @@
 // SPDX-FileCopyrightText: 2026 EON contributors
 
 //! The parts that are not boards, one module each with its model card (docs/architecture.md, sections 5.1
-//! and 5.3). Each is metal and elements of the kernel; only the button and the potentiometers have a behaviour,
-//! which moves the switch or the wiper. `uno` is only a card: the board is built in `src/uno.rs`.
+//! and 5.3). Each is metal and elements of the kernel; those that a person moves
+//! have a behaviour, which moves the switch or the wiper. `uno` is only a card: the board is built in `src/uno.rs`.
 
 pub(crate) mod breadboard;
 pub(crate) mod button;
 pub(crate) mod led;
 pub(crate) mod potentiometer;
 pub(crate) mod resistor;
+pub(crate) mod slide_switch;
 mod uno;
 
 pub(crate) use uno::{CHIP_AMPS, LOW_AMPS, PIN_AMPS, USB_AMPS};
@@ -60,6 +61,7 @@ pub fn model_card(kind: &str) -> Option<&'static ModelCard> {
         "resistor" => Some(&resistor::CARD),
         "led" => Some(&led::CARD),
         "pushbutton" | "pushbutton-6mm" => Some(&button::CARD),
+        "slide-switch" => Some(&slide_switch::CARD),
         "breadboard-half" => Some(&breadboard::HALF_CARD),
         "breadboard-full" => Some(&breadboard::FULL_CARD),
         "breadboard-mini" => Some(&breadboard::MINI_CARD),
@@ -96,6 +98,7 @@ mod tests {
             "led",
             "pushbutton",
             "pushbutton-6mm",
+            "slide-switch",
             "breadboard-half",
             "breadboard-full",
             "breadboard-mini",

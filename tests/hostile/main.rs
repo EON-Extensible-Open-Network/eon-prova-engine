@@ -163,6 +163,50 @@ fn with_analog(random: &mut Random, circuit: &mut Circuit) {
     }
 }
 
+/// The other small parts, with their pins anywhere on the boards and now and then a value that is none. They
+/// have the names of the potentiometers, so that `turn` moves what can be moved.
+fn with_small(random: &mut Random, circuit: &mut Circuit) {
+    let boards: Vec<String> = circuit
+        .parts
+        .iter()
+        .filter(|p| p.kind == "arduino-uno-r3")
+        .map(|p| p.id.clone())
+        .collect();
+    for name in ["x", "y"] {
+        type Small = (
+            &'static str,
+            &'static [&'static str],
+            &'static [&'static str],
+        );
+        const KINDS: [Small; 1] = [("slide-switch", &["1", "2", "3"], &["position", "bounce"])];
+        let (kind, pins, attributes) = random.pick(&KINDS);
+        let mut part = PartSpec::new(name, kind);
+        while random.one_in(10) {
+            let value = match random.below(4) {
+                0 => AttrValue::Number(number(random)),
+                1 => AttrValue::Number(1.0),
+                _ => AttrValue::Text(
+                    random
+                        .pick(&["left", "right", "anode", "cathode", ""])
+                        .into(),
+                ),
+            };
+            part = part.with(random.pick(attributes), value);
+        }
+        circuit.parts.push(part);
+        if boards.is_empty() {
+            continue;
+        }
+        for pin in pins {
+            let board = &boards[random.below(boards.len() as u64) as usize];
+            if !random.one_in(6) {
+                let header = PinRef::new(board, random.pick(&BOARD_PINS));
+                circuit.connections.push((PinRef::new(name, pin), header));
+            }
+        }
+    }
+}
+
 /// Mostly programs that set up the chip and run, sometimes words that mean nothing, a file with anything in
 /// it, or an image that no file reader would give.
 fn image(random: &mut Random) -> Image {
@@ -453,6 +497,7 @@ enum Added {
     Nothing,
     Parts,
     Analog,
+    Small,
 }
 
 fn case(seed: u64, added: Added) -> &'static str {
@@ -462,6 +507,7 @@ fn case(seed: u64, added: Added) -> &'static str {
         Added::Nothing => {}
         Added::Parts => with_parts(&mut Random(seed ^ 0xe1e), &mut circuit),
         Added::Analog => with_analog(&mut Random(seed ^ 0xadc), &mut circuit),
+        Added::Small => with_small(&mut Random(seed ^ 0x53a11), &mut circuit),
     }
     if added != Added::Nothing {
         with_limits(&mut Random(seed ^ 0x119), &mut circuit);
@@ -537,6 +583,11 @@ fn nothing_breaks_the_engine_with_parts_between_the_pins() {
 #[test]
 fn nothing_breaks_the_engine_while_it_converts() {
     seeds(Added::Analog);
+}
+
+#[test]
+fn nothing_breaks_the_engine_with_small_parts_on_its_pins() {
+    seeds(Added::Small);
 }
 
 fn seeds(added: Added) {

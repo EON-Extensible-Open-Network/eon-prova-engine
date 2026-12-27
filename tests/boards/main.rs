@@ -22,6 +22,7 @@ mod parts;
 mod potentiometer;
 mod programs;
 mod same;
+mod slide_switch;
 mod uart;
 mod uno;
 

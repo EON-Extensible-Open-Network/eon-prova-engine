@@ -638,7 +638,9 @@ impl Ctx<'_> {
 gives its card. `resistor`, `led`, the three breadboards (columns of five and four unbroken rails; 30, 63 and 17
 columns, estimated), `potentiometer` and `slide-potentiometer` (`GND`, `SIG`, `VCC`; two resistors, 1 ohm left at each
 end, linear, moved by the control `position`), `pushbutton-6mm` and `pushbutton` (legs `1.l`, `1.r`, `2.l`, `2.r`; 0.1 ohm when closed, one
-nanosecond after the control `pressed` changes; no bounce, whatever the attribute `bounce` says) and `unsupported` are there.
+nanosecond after the control `pressed` changes; no bounce, whatever the attribute `bounce` says), `slide-switch` (`1`,
+`2` the common one, `3`; attribute `position` `left` or `right`, control `position` 0 or 1; both contacts open for 1 ms, estimated, when it moves)
+and `unsupported` are there.
 `arduino-uno-r3` has a card too: what of its ADC is simplified. An Uno's pins also answer to
 `D0` to `D13`, `GND`, `SDA` and `SCL`; the circuit has only the main names.
 
@@ -652,6 +654,7 @@ finite number above 0, anything else a `LoadError::Attribute`. Nothing breaks wh
 | `max_amps` | led | 0.02 A | the kernel, the same mean: `LedOverCurrent` |
 | `max_reverse_volts` | led | 4 V | the kernel, when an island is solved: `ReversedPart` |
 | `max_amps` | pushbutton, pushbutton-6mm | 0.05 A | the kernel, mean of the size of the current: `PartOverCurrent` |
+| `max_amps` | slide-switch (each contact) | 0.3 A | the kernel, mean of the size of the current: `PartOverCurrent` |
 | `max_pin_amps` | arduino-uno-r3, atmega328p | 0.04 A | the kernel, when an island is solved: `PinOverCurrent`, `OutputConflict` |
 | `max_chip_amps`, `max_5v_amps`, `max_3v3_amps` | arduino-uno-r3 | 0.2 A, 0.5 A, 0.05 A | the session, from the meters (§5.6) |
 | `max_amps` of one strip or rail | breadboards | 1 A | the session, from the meters |
