@@ -23,7 +23,7 @@ mod sha256;
 
 use eon_prova_engine::firmware::{read, Format, Image, Limits, Target};
 use eon_prova_engine::kernel::{
-    Behaviour, Causes, Ctx, Delay, Drive, PartSpec as KernelPart, PinRole, PinSpec,
+    Behaviour, Causes, Ctx, Delay, Drive, PartSpec as KernelPart, PinRole, PinSpec, Source,
 };
 use eon_prova_engine::{
     Circuit, ControlValue, Diagnostic, Edge, InputEvent, Level, Options, PartLibrary, PartSpec,
@@ -67,6 +67,9 @@ const LEFT_OUT: [(&str, &str); 11] = [
         "frames of other formats than the 8N1 of the serial monitor",
     ),
 ];
+
+/// Its voltages are given to its pins.
+const FED_VOLTAGES: [&str; 1] = ["analog_print"];
 
 /// It writes at random to the registers of the serial port, also while a byte is on its way.
 const ONLY_PINS: &str = "cov_registers";
@@ -133,27 +136,22 @@ fn pins() -> impl Iterator<Item = (u8, u8, String)> {
     all.filter_map(|(port, bit)| Some((port, bit, pin(port, bit)?)))
 }
 
-/// Gives pins the levels of a list at the times of the list.
+/// Gives pins the levels and voltages of a list at the times of the list.
 #[derive(Clone)]
 struct Hands {
     /// The last one first.
-    left: Vec<(SimTime, u8, Level)>,
+    left: Vec<(SimTime, u8, Drive)>,
 }
 
 impl Behaviour for Hands {
     fn react(&mut self, _why: &Causes, ctx: &mut Ctx<'_>) {
         let soon = ctx.now().after(Delay::MIN.span());
-        while let Some(&(at, pin, level)) = self.left.last() {
+        while let Some(&(at, pin, drive)) = self.left.last() {
             if at > soon {
                 ctx.wake(0, Delay::new(Span::from_ps(at.since(soon).ps())));
                 return;
             }
             self.left.pop();
-            let drive = if level.is_high() {
-                Drive::high(1.0)
-            } else {
-                Drive::low(1.0)
-            };
             ctx.drive(pin, drive, Delay::MIN);
         }
     }
@@ -171,16 +169,20 @@ fn hands(part: &mut eon_prova_engine::Builder<'_>) -> Result<(), eon_prova_engin
     for item in list.split_whitespace() {
         let mut fields = item.split(',');
         let mut next = || fields.next().unwrap_or_default();
-        let (at, name, level) = (next().parse::<u64>().unwrap(), next(), next());
+        let (at, name, to) = (next().parse::<u64>().unwrap(), next(), next());
+        let drive = match to {
+            "0" => Drive::low(1.0),
+            "1" => Drive::high(1.0),
+            volts => Drive {
+                source: Source::Volts(volts.strip_prefix('v').unwrap().parse().unwrap()),
+                siemens: 1.0,
+            },
+        };
         let number = names.iter().position(|n| n == name).unwrap_or_else(|| {
             names.push(name.into());
             names.len() - 1
         });
-        left.push((
-            SimTime::from_ps(at),
-            number as u8,
-            Level::from(level == "1"),
-        ));
+        left.push((SimTime::from_ps(at), number as u8, drive));
     }
     left.reverse();
     let spec = |name: &str, role| PinSpec {
@@ -211,9 +213,23 @@ fn circuit(program: &Program) -> Circuit {
     let mut touched = BTreeSet::new();
     for s in program.record.stimuli.iter().filter(|s| s.kind == 1) {
         let name = pin(s.a, s.b).unwrap();
-        list.push(format!("{},{name},{}", just_before(s.cycle).ps(), s.c));
+        let item = format!("{},{name},{}", just_before(s.cycle).ps(), s.c);
+        list.push((s.cycle, item));
         touched.insert(name);
     }
+    // The voltages of the analog channels, of the programs that are compared with them.
+    let volts = program.record.stimuli.iter().filter(|s| s.kind == 3);
+    for s in volts.filter(|_| FED_VOLTAGES.contains(&program.name.as_str())) {
+        let name = format!("A{}", s.a);
+        list.push((
+            s.cycle,
+            format!("{},{name},v{}", just_before(s.cycle).ps(), s.value),
+        ));
+        touched.insert(name);
+    }
+    // Stable, so what acts in one cycle stays in the order of the record.
+    list.sort_by_key(|item| item.0);
+    let list: Vec<String> = list.into_iter().map(|item| item.1).collect();
     let wire = |a: (&str, &str), b: (&str, &str)| (PinRef::new(a.0, a.1), PinRef::new(b.0, b.1));
     let mut connections = vec![
         wire(("hands", "VCC"), ("uno", "5V")),
@@ -258,7 +274,9 @@ fn compare(program: &Program) -> (usize, usize) {
     assert_eq!(notices, []);
     let mut probes = Vec::new();
     for (port, bit, pin) in pins() {
-        let from_outside = |s: &record::Stimulus| (s.kind, s.a, s.b) == (1, port, bit);
+        let from_outside = |s: &record::Stimulus| {
+            (s.kind, s.a, s.b) == (1, port, bit) || (s.kind, port, s.a) == (3, 1, bit)
+        };
         // The two of the serial port are heard by the bridge. A pin that the record moves shows nothing.
         let serial = port == 2 && bit < 2;
         if !serial && !record.stimuli.iter().any(from_outside) {

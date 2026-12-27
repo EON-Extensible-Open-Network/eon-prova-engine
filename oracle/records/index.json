@@ -1,4 +1,6 @@
 [
+  {"name":"analog_print","chip":"atmega328p","variant":"original","file":"analog_print.original.rec","hex":"../build/analog_print.hex","hexSha256":"72e8ea5b98a0d669d68e8af0dcf27ed2b92dd55ea82e752a91f47261348eec64","instructions":2448402},
+  {"name":"analog_print","chip":"atmega328p","variant":"patched","file":"analog_print.patched.rec","hex":"../build/analog_print.hex","hexSha256":"72e8ea5b98a0d669d68e8af0dcf27ed2b92dd55ea82e752a91f47261348eec64","instructions":2449312},
   {"name":"blink","chip":"atmega328p","variant":"original","file":"blink.original.rec","hex":"../build/blink.hex","hexSha256":"1b490162aa67825208b79b290a042c4219c482618a2db94bd8d89a2ce87e64e8","instructions":1633497},
   {"name":"blink","chip":"atmega328p","variant":"patched","file":"blink.patched.rec","hex":"../build/blink.hex","hexSha256":"1b490162aa67825208b79b290a042c4219c482618a2db94bd8d89a2ce87e64e8","instructions":1633385},
   {"name":"button_eeprom","chip":"atmega328p","variant":"original","file":"button_eeprom.original.rec","hex":"../build/button_eeprom.hex","hexSha256":"ace24e6a828816ec1a02422df6278f62d3049c2a736ea0477a3ad45d0763db45","instructions":2658083},

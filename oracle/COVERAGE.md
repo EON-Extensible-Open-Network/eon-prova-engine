@@ -12,6 +12,7 @@ avr8js 0.21.1 as published. Do not edit.
 
 | Sketch | Chip | Instructions | Cycles | Interrupts entered |
 |---|---|---|---|---|
+| `analog_print` | atmega328p | 2448402 | 3200000 | 399 |
 | `blink` | atmega328p | 1633497 | 3200001 | 291 |
 | `button_eeprom` | atmega328p | 2658083 | 4000000 | 315 |
 | `cov_adc` | atmega328p | 303907 | 600000 | 12 |
@@ -50,102 +51,102 @@ Words that are no instruction, executed: 1.
 
 | Form | Times |
 |---|---|
-| `ADC` | 2726510 |
-| `ADD` | 939174 |
-| `ADIW` | 31436 |
-| `AND` | 258159 |
-| `ANDI` | 253358 |
+| `ADC` | 3230823 |
+| `ADD` | 1094416 |
+| `ADIW` | 32101 |
+| `AND` | 258368 |
+| `ANDI` | 254030 |
 | `ASR` | 1830 |
-| `BCLR` | 469135 |
+| `BCLR` | 520916 |
 | `BLD` | 4445 |
-| `BRBC` | 2161049 |
-| `BRBS` | 1200320 |
-| `BSET` | 55792 |
+| `BRBC` | 2270291 |
+| `BRBS` | 1256942 |
+| `BSET` | 55793 |
 | `BST` | 4601 |
-| `CALL` | 487454 |
+| `CALL` | 539479 |
 | `CBI` | 17 |
-| `COM` | 11409 |
-| `CP` | 608321 |
-| `CPC` | 1362405 |
-| `CPI` | 386326 |
-| `CPSE` | 583476 |
-| `DEC` | 574864 |
+| `COM` | 12017 |
+| `CP` | 613636 |
+| `CPC` | 1480848 |
+| `CPI` | 438357 |
+| `CPSE` | 584112 |
+| `DEC` | 682756 |
 | `EICALL` | 1 |
 | `EIJMP` | 1 |
 | `ELPM` | 12 |
 | `ELPM(INC)` | 12 |
 | `ELPM(REG)` | 12 |
-| `EOR` | 565636 |
+| `EOR` | 617940 |
 | `FMUL` | 1152 |
 | `FMULS` | 1152 |
 | `FMULSU` | 1152 |
-| `ICALL` | 2082 |
-| `IJMP` | 345 |
-| `IN` | 819687 |
+| `ICALL` | 2272 |
+| `IJMP` | 346 |
+| `IN` | 923424 |
 | `INC` | 2947 |
-| `JMP` | 25965 |
+| `JMP` | 26422 |
 | `LAC` | 1 |
 | `LAS` | 1 |
 | `LAT` | 1 |
-| `LDDY` | 64891 |
-| `LDDZ` | 333773 |
-| `LDI` | 1371762 |
-| `LDS` | 3719732 |
-| `LDX` | 89695 |
+| `LDDY` | 66581 |
+| `LDDZ` | 335475 |
+| `LDI` | 1426293 |
+| `LDS` | 3945777 |
+| `LDX` | 90293 |
 | `LDX(DEC)` | 34 |
-| `LDX(INC)` | 2568 |
+| `LDX(INC)` | 2758 |
 | `LDY` | 780 |
 | `LDY(DEC)` | 1 |
-| `LDY(INC)` | 2094 |
-| `LDZ` | 83786 |
+| `LDY(INC)` | 2284 |
+| `LDZ` | 84302 |
 | `LDZ(DEC)` | 227 |
-| `LDZ(INC)` | 7494 |
+| `LDZ(INC)` | 7893 |
 | `LPM` | 13 |
-| `LPM(INC)` | 61656 |
-| `LPM(REG)` | 214724 |
+| `LPM(INC)` | 61679 |
+| `LPM(REG)` | 214725 |
 | `LSR` | 35568 |
-| `MOV` | 1188008 |
-| `MOVW` | 916106 |
-| `MUL` | 61624 |
+| `MOV` | 1343975 |
+| `MOVW` | 1022495 |
+| `MUL` | 61681 |
 | `MULS` | 1152 |
 | `MULSU` | 1152 |
 | `NEG` | 580 |
 | `NOP` | 181730 |
-| `OR` | 313536 |
-| `OUT` | 472515 |
-| `POP` | 236149 |
-| `PUSH` | 238826 |
+| `OR` | 314239 |
+| `OUT` | 524930 |
+| `POP` | 243890 |
+| `PUSH` | 246567 |
 | `RCALL` | 2474 |
-| `RET` | 491949 |
-| `RETI` | 25039 |
-| `RJMP` | 6202692 |
+| `RET` | 544162 |
+| `RETI` | 25438 |
+| `RJMP` | 6273353 |
 | `ROR` | 102883 |
-| `SBC` | 1590841 |
-| `SBCI` | 564659 |
+| `SBC` | 1746828 |
+| `SBCI` | 616747 |
 | `SBI` | 129 |
 | `SBIC` | 182100 |
-| `SBIS` | 269607 |
-| `SBIW` | 1193621 |
-| `SBR` | 9088 |
-| `SBRC` | 267354 |
-| `SBRS` | 92667 |
+| `SBIS` | 321046 |
+| `SBIW` | 1193811 |
+| `SBR` | 9594 |
+| `SBRC` | 285634 |
+| `SBRS` | 92783 |
 | `SLEEP` | 424740 |
 | `SPM` | 1 |
 | `SPM(INC)` | 1 |
-| `STDY` | 9904 |
-| `STDZ` | 10420 |
-| `STS` | 191125 |
-| `STX` | 19671 |
-| `STX(DEC)` | 782 |
-| `STX(INC)` | 5347 |
+| `STDY` | 10393 |
+| `STDZ` | 10647 |
+| `STS` | 193045 |
+| `STX` | 20079 |
+| `STX(DEC)` | 934 |
+| `STX(INC)` | 5535 |
 | `STY` | 557 |
 | `STY(DEC)` | 1 |
 | `STY(INC)` | 2 |
-| `STZ` | 12087 |
+| `STZ` | 12587 |
 | `STZ(DEC)` | 35 |
 | `STZ(INC)` | 2439 |
-| `SUB` | 588647 |
-| `SUBI` | 396307 |
+| `SUB` | 641124 |
+| `SUBI` | 397185 |
 | `SWAP` | 512 |
 | `WDR` | 3052 |
 | `XCH` | 1 |
@@ -154,11 +155,11 @@ Words that are no instruction, executed: 1.
 
 | Flag | BRBS taken | BRBS not taken | BRBC taken | BRBC not taken |
 |---|---|---|---|---|
-| C | 324817 | 109051 | 5007 | 79339 |
-| Z | 541524 | 223912 | 1307472 | 764186 |
+| C | 380669 | 109482 | 5068 | 79530 |
+| Z | 541602 | 224173 | 1364567 | 815929 |
 | N | 192 | 347 | 1682 | 513 |
 | V | 1 | 1 | 1 | 1 |
-| S | 152 | 260 | 436 | 1489 |
+| S | 152 | 260 | 436 | 1641 |
 | H | 1 | 1 | 1 | 1 |
 | T | 16 | 43 | 693 | 226 |
 | I | 1 | 1 | 1 | 1 |
@@ -167,11 +168,11 @@ Words that are no instruction, executed: 1.
 
 | Form | No skip | Skips one word | Skips two words |
 |---|---|---|---|
-| CPSE | 81402 | 463196 | 38878 |
-| SBRC | 235891 | 31459 | 4 |
-| SBRS | 82082 | 10580 | 5 |
+| CPSE | 81944 | 463290 | 38878 |
+| SBRC | 254114 | 31516 | 4 |
+| SBRS | 82174 | 10604 | 5 |
 | SBIC | 182040 | 57 | 3 |
-| SBIS | 251488 | 18116 | 3 |
+| SBIS | 302911 | 18132 | 3 |
 
 ## Interrupts entered
 
@@ -191,10 +192,10 @@ Words that are no instruction, executed: 1.
 | TIMER1_OVF | 478 |
 | TIMER0_COMPA | 1104 |
 | TIMER0_COMPB | 1067 |
-| TIMER0_OVF | 3273 |
+| TIMER0_OVF | 3468 |
 | SPI_STC | 21 |
 | USART_RX | 69 |
-| USART_UDRE | 3399 |
+| USART_UDRE | 3603 |
 | USART_TX | 1 |
 | ADC | 12 |
 | EE_READY | 10241 |
@@ -232,7 +233,7 @@ Accesses made by instructions of the ATmega328P sketches (not by peripherals).
 | PIND | 124429 | 67 |
 | DDRD | 138 | 140 |
 | PORTD | 5180 | 5180 |
-| TIFR0 | 251588 | 55 |
+| TIFR0 | 303027 | 55 |
 | TIFR1 | 68 | 71 |
 | TIFR2 | 28 | 55 |
 | PCIFR | 5 | 7 |
@@ -244,9 +245,9 @@ Accesses made by instructions of the ATmega328P sketches (not by peripherals).
 | EEARL | 5 | 96 |
 | EEARH | 5 | 96 |
 | GTCCR | 4 | 5 |
-| TCCR0A | 121 | 202 |
-| TCCR0B | 60 | 154 |
-| TCNT0 | 258824 | 60 |
+| TCCR0A | 123 | 204 |
+| TCCR0B | 62 | 156 |
+| TCNT0 | 310263 | 60 |
 | OCR0A | 4 | 90 |
 | OCR0B | 4 | 131 |
 | GPIOR1 | 4 | 3 |
@@ -259,9 +260,9 @@ Accesses made by instructions of the ATmega328P sketches (not by peripherals).
 | MCUSR | 10 | 9 |
 | MCUCR | 4 | 5 |
 | SPMCSR | 4 | 3 |
-| SPL | 938 | 1304 |
-| SPH | 938 | 1304 |
-| SREG | 519143 | 467012 |
+| SPL | 995 | 1419 |
+| SPH | 995 | 1419 |
+| SREG | 571323 | 519193 |
 | WDTCSR | 8 | 75 |
 | CLKPR | 18 | 43 |
 | PRR | 4 | 3 |
@@ -271,18 +272,18 @@ Accesses made by instructions of the ATmega328P sketches (not by peripherals).
 | PCMSK0 | 49 | 50 |
 | PCMSK1 | 4 | 5 |
 | PCMSK2 | 4 | 7 |
-| TIMSK0 | 20 | 78 |
+| TIMSK0 | 21 | 79 |
 | TIMSK1 | 4 | 137 |
 | TIMSK2 | 28 | 86 |
-| ADCL | 574 | 3 |
-| ADCH | 574 | 3 |
-| ADCSRA | 147086 | 656 |
+| ADCL | 631 | 3 |
+| ADCH | 631 | 3 |
+| ADCSRA | 165427 | 717 |
 | ADCSRB | 4 | 5 |
-| ADMUX | 4 | 572 |
+| ADMUX | 4 | 629 |
 | DIDR0 | 4 | 4 |
 | DIDR1 | 4 | 3 |
-| TCCR1A | 6839 | 7041 |
-| TCCR1B | 36 | 292 |
+| TCCR1A | 6840 | 7042 |
+| TCCR1B | 38 | 295 |
 | TCCR1C | 4 | 67 |
 | TCNT1L | 7472 | 123 |
 | TCNT1H | 7472 | 123 |
@@ -292,8 +293,8 @@ Accesses made by instructions of the ATmega328P sketches (not by peripherals).
 | OCR1AH | 4 | 170 |
 | OCR1BL | 4 | 172 |
 | OCR1BH | 4 | 172 |
-| TCCR2A | 112 | 218 |
-| TCCR2B | 80 | 181 |
+| TCCR2A | 113 | 219 |
+| TCCR2B | 81 | 182 |
 | TCNT2 | 3032 | 58 |
 | OCR2A | 4 | 112 |
 | OCR2B | 4 | 129 |
@@ -304,12 +305,12 @@ Accesses made by instructions of the ATmega328P sketches (not by peripherals).
 | TWDR | 185 | 241 |
 | TWCR | 224 | 678 |
 | TWAMR | 4 | 4 |
-| UCSR0A | 47193 | 3669 |
-| UCSR0B | 41980 | 3747 |
-| UCSR0C | 4 | 63 |
-| UBRR0L | 4 | 63 |
-| UBRR0H | 4 | 63 |
-| UDR0 | 77 | 4640 |
+| UCSR0A | 47480 | 3898 |
+| UCSR0B | 42223 | 3991 |
+| UCSR0C | 4 | 64 |
+| UBRR0L | 4 | 64 |
+| UBRR0H | 4 | 64 |
+| UDR0 | 77 | 4868 |
 
 Never read: none.
 
@@ -326,7 +327,7 @@ Numbers are instructions after which the counter had another value than before.
 | 0: normal | 64218 |
 | 1: phase correct PWM, TOP 0xFF | 12684 |
 | 2: CTC | 36056 |
-| 3: fast PWM, TOP 0xFF | 677399 |
+| 3: fast PWM, TOP 0xFF | 727378 |
 | 5: phase correct PWM, TOP OCRnA | 12524 |
 | 7: fast PWM, TOP OCRnA | 22576 |
 
@@ -336,7 +337,7 @@ Not covered: none.
 |---|---|
 | /1 | 113884 |
 | /8 | 49259 |
-| /64 | 662154 |
+| /64 | 712133 |
 | /256 | 88 |
 | /1024 | 22 |
 | external, falling | 15 |
@@ -349,7 +350,7 @@ Not covered: none.
 | Waveform mode | Times |
 |---|---|
 | 0: normal | 233105 |
-| 1: phase correct 8 bit | 573236 |
+| 1: phase correct 8 bit | 623214 |
 | 2: phase correct 9 bit | 8544 |
 | 3: phase correct 10 bit | 7760 |
 | 4: CTC, TOP OCR1A | 412136 |
@@ -370,7 +371,7 @@ Not covered: none.
 |---|---|
 | /1 | 161054 |
 | /8 | 624914 |
-| /64 | 562199 |
+| /64 | 612177 |
 | /256 | 88 |
 | /1024 | 22 |
 | external, falling | 32 |
@@ -383,7 +384,7 @@ Not covered: none.
 | Waveform mode | Times |
 |---|---|
 | 0: normal | 15097 |
-| 1: phase correct PWM, TOP 0xFF | 637697 |
+| 1: phase correct PWM, TOP 0xFF | 687675 |
 | 2: CTC | 97374 |
 | 3: fast PWM, TOP 0xFF | 15272 |
 | 5: phase correct PWM, TOP OCRnA | 12524 |
@@ -396,7 +397,7 @@ Not covered: none.
 | /1 | 115746 |
 | /8 | 12057 |
 | /32 | 36597 |
-| /64 | 633830 |
+| /64 | 683808 |
 | /128 | 1992 |
 | /256 | 54 |
 | /1024 | 264 |
@@ -450,7 +451,7 @@ Not covered: none.
 | 7E2 | 2 |
 | 7O1 | 2 |
 | 7O2 | 2 |
-| 8N1 | 4559 |
+| 8N1 | 4787 |
 | 8N2 | 2 |
 | 8E1 | 2 |
 | 8E2 | 2 |
@@ -530,9 +531,9 @@ Not covered: none.
 
 | Input | Times |
 |---|---|
-| ADC0 | 70 |
-| ADC1 | 280 |
-| ADC2 | 79 |
+| ADC0 | 89 |
+| ADC1 | 299 |
+| ADC2 | 98 |
 | ADC3 | 40 |
 | ADC4 | 9 |
 | ADC5 | 9 |
@@ -547,8 +548,8 @@ Not covered: none.
 | Reference | Times |
 |---|---|
 | AREF | 62 |
-| AVCC | 173 |
-| 1.1 V | 302 |
+| AVCC | 211 |
+| 1.1 V | 321 |
 
 Not covered: none.
 
@@ -557,7 +558,7 @@ Not covered: none.
 | Event | Times |
 |---|---|
 | PORT | 6002 |
-| TX | 4640 |
+| TX | 4868 |
 | RX_OFFER | 76 |
 | RX_DONE | 75 |
 | SPI_START | 1837 |
@@ -567,8 +568,8 @@ Not covered: none.
 | TWI_WRITE | 101 |
 | TWI_READ | 181 |
 | TWI_STOP | 116 |
-| ADC_START | 569 |
-| ADC_DONE | 571 |
+| ADC_START | 626 |
+| ADC_DONE | 628 |
 | EE_READ | 63 |
 | EE_ERASE | 28 |
 | EE_WRITE | 28 |

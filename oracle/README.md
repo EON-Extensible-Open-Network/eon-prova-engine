@@ -98,6 +98,7 @@ What differs between the two, run side by side to the same cycle (`node variants
 <!-- variants:begin -->
 | Sketch | First instruction that differs | Pin changes moved | Furthest (cycles) | Pin changes with another value | Pin changes more or fewer |
 |---|---|---|---|---|---|
+| `analog_print` | 911 | 0 of 0 | 0 | 0 | 0 |
 | `blink` | 1009 | 34 of 36 | 2305 | 0 | 0 |
 | `button_eeprom` | 987 | 9 of 14 | 48 | 0 | 0 |
 | `cov_adc` | 25309 | 0 of 0 | 0 | 0 | 0 |
