@@ -12,6 +12,7 @@
 
 mod adc;
 mod button;
+mod buzzer;
 mod conflict;
 mod diagnostics;
 mod golden;
@@ -27,12 +28,36 @@ mod slide_switch;
 mod uart;
 mod uno;
 
-use eon_prova_engine::{Edge, Level, PinRef, RunStatus, SerialByte, SimTime, Simulation, Work};
+use eon_prova_engine::{
+    Edge, FrameMark, Level, PinRef, RunStatus, SerialByte, SimTime, Simulation, Work,
+};
 use golden::{assembled, library, load, unos, us, wire};
+use std::collections::BTreeMap;
 
 fn run(simulation: &mut Simulation, end: SimTime) {
     let status = simulation.run_until(end, Work::new(u64::MAX));
     assert_eq!(status, RunStatus::Reached);
+}
+
+/// What a part shows now, by the numbers of its views: a level is 0 or 1.
+fn views(simulation: &Simulation, part: &str) -> BTreeMap<u8, f64> {
+    let part = simulation.part(part).unwrap().0;
+    let mut frame = Vec::new();
+    simulation.frame(FrameMark(0), &mut frame);
+    let (mut rest, mut views) = (frame.as_slice(), BTreeMap::new());
+    while let Some((head, tail)) = rest.split_first_chunk::<10>() {
+        let [p0, p1, p2, p3, view, kind, l0, l1, l2, l3] = *head;
+        let (value, tail) = tail.split_at(u32::from_le_bytes([l0, l1, l2, l3]) as usize);
+        rest = tail;
+        if u32::from_le_bytes([p0, p1, p2, p3]) == part {
+            let number = match kind {
+                0 => f64::from(value[0]),
+                _ => f64::from_le_bytes(value.try_into().unwrap()),
+            };
+            views.insert(view, number);
+        }
+    }
+    views
 }
 
 /// What the serial monitor of a board shows.

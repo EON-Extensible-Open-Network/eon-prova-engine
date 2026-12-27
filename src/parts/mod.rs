@@ -7,6 +7,7 @@
 
 pub(crate) mod breadboard;
 pub(crate) mod button;
+pub(crate) mod buzzer;
 pub(crate) mod led;
 pub(crate) mod potentiometer;
 pub(crate) mod resistor;
@@ -63,6 +64,7 @@ pub fn model_card(kind: &str) -> Option<&'static ModelCard> {
         "led" => Some(&led::CARD),
         "rgb-led" => Some(&rgb_led::CARD),
         "pushbutton" | "pushbutton-6mm" => Some(&button::CARD),
+        "buzzer" => Some(&buzzer::CARD),
         "slide-switch" => Some(&slide_switch::CARD),
         "breadboard-half" => Some(&breadboard::HALF_CARD),
         "breadboard-full" => Some(&breadboard::FULL_CARD),
@@ -102,6 +104,7 @@ mod tests {
             "pushbutton",
             "pushbutton-6mm",
             "slide-switch",
+            "buzzer",
             "breadboard-half",
             "breadboard-full",
             "breadboard-mini",

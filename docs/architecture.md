@@ -640,7 +640,8 @@ columns, estimated), `potentiometer` and `slide-potentiometer` (`GND`, `SIG`, `V
 end, linear, moved by the control `position`), `pushbutton-6mm` and `pushbutton` (legs `1.l`, `1.r`, `2.l`, `2.r`; 0.1 ohm when closed, one
 nanosecond after the control `pressed` changes; no bounce, whatever the attribute `bounce` says), `slide-switch` (`1`,
 `2` the common one, `3`; attribute `position` `left` or `right`, control `position` 0 or 1; both contacts open for 1 ms, estimated, when it moves), `rgb-led` (`R`, `G`, `B`, `COM`; attribute `common` `anode` or `cathode`; elements 0, 1, 2 are red,
-green, blue, each the junction of an `led`)
+green, blue, each the junction of an `led`), `buzzer` (`1` minus, `2` plus; a passive piezo disc: 1 kilohm, estimated; view 0 the frequency in Hz and
+view 1 whether it sounds, from the rising edges of the voltage across it)
 and `unsupported` are there.
 `arduino-uno-r3` has a card too: what of its ADC is simplified. An Uno's pins also answer to
 `D0` to `D13`, `GND`, `SDA` and `SCL`; the circuit has only the main names.
@@ -657,6 +658,7 @@ finite number above 0, anything else a `LoadError::Attribute`. Nothing breaks wh
 | `max_reverse_volts` | led | 4 V | the kernel, when an island is solved: `ReversedPart` |
 | `max_amps` | pushbutton, pushbutton-6mm | 0.05 A | the kernel, mean of the size of the current: `PartOverCurrent` |
 | `max_amps` | slide-switch (each contact) | 0.3 A | the kernel, mean of the size of the current: `PartOverCurrent` |
+| `max_amps` | buzzer | 0.03 A | the kernel, mean of the size of the current: `PartOverCurrent` |
 | `max_pin_amps` | arduino-uno-r3, atmega328p | 0.04 A | the kernel, when an island is solved: `PinOverCurrent`, `OutputConflict` |
 | `max_chip_amps`, `max_5v_amps`, `max_3v3_amps` | arduino-uno-r3 | 0.2 A, 0.5 A, 0.05 A | the session, from the meters (§5.6) |
 | `max_amps` of one strip or rail | breadboards | 1 A | the session, from the meters |
@@ -680,6 +682,7 @@ timers and 32 controls; parts that are only metal and elements have no such limi
 |---|---|---|
 | LED | diode | none; its light is an `Integral` view of its current (§9) |
 | RGB LED | three diodes | none; an `Integral` view of each current |
+| buzzer | resistor | times the rising edges; view = frequency and whether it sounds |
 | potentiometer | two resistors, `VCC`–`SIG` and `SIG`–`GND` | changes both when `position` changes |
 | button | switch; `joins` for its paired legs | moves the switch when `pressed` changes; later bounce: seeded edges after a press |
 | servo | supply load | pulse width on the signal pin → target; the horn moves at its rated speed |
