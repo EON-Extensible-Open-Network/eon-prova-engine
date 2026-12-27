@@ -33,6 +33,10 @@ file into `tools/check.sh` and `clippy.toml`, and cover every crate;
 - The parts `pushbutton-6mm` and `pushbutton`: a switch of 0.1 ohm that the control `pressed`
   closes. No contact bounce yet.
 - Two outputs that drive against each other are reported with both pins (`OutputConflict`).
+- Meters for a whole circuit, when asked for: for each wired header pin, rail and element the volts and amperes,
+  charge and energy, lowest and highest, the rhythm (period, time on) and a curve, added up in simulated time at
+  every change; and what all of them give and take together. What a board uses itself is named as unknown.
+- Two header pins of a board on one wire each have their own current in `pin_amps`, no longer the sum of both.
 - `eon-prova-engine` itself: a circuit of boards with their programs becomes a simulation.
   The first board is the Arduino Uno R3 with its serial monitor, reset button and the LED
   beside pin 13. Serial bytes go over the pins bit by bit, in both directions.

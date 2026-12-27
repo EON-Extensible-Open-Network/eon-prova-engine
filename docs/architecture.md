@@ -691,6 +691,34 @@ its definition.
   then a different input, and a recording names it by its hash. The 100-run test always starts from what the project says.
 - An SD image is the raw image, counted in `Limits`. Turning files into an image is the project layer's work.
 
+### 5.6 Meters
+Who gives, who takes, how much and in what rhythm, for a whole circuit. As built, for static islands and bare nets: `Simulation::start_meters`,
+`src/meters.rs`, `crates/eon-prova-kernel/src/meter.rs`. The bookkeeping lives in the kernel because only it sees each solution; a host sees the state of the
+moment and the changes of a level.
+
+- **What has one.** Each header pin that a wire names, each rail with a wire on it (all its pins are one piece of metal and one meter), each element, and each
+  wired pin of a chip outside a board. No current is in two of them, so what all give is what all take. The two sums are kept apart and compared by tests
+  (10⁻⁹); they are never made to agree. A rail has no current of its own to compare: it gives what everything else on its net takes.
+- **Sums.** Between two changes of the solution everything is constant, so each change adds one product: amperes and watts times whole picoseconds. Nothing is
+  sampled. What an instant ends with counts from there on: a value that lasts no time is in no sum, no extreme and no rhythm.
+- **Window.** A hundred equal slices with their sums, lowest and highest. The figures are those of the last hundred that are over, so they stand still between two
+  closings of a slice, and they lag by one slice at most. The same slices are the curve. The host chooses the length, 0.1 to 1 000 s; `METER_WINDOW` is **4 s**,
+  not one: a sketch that blinks once in 2 s would swing between nothing and everything in one second, and with whole periods in the window its mean stands
+  still. The price is that a mean needs 4 s to settle after a change; the present current does not.
+- **Rhythm.** On: the half of the range of the window, lowest to highest, that is further from 0. A period lasts from one time the current goes on to the next. The
+  answer comes from whole periods only: those that began in the window, at least the last 2, at most the last 16. Seven of eight must be within 2 % of the
+  middle one, or it is `Irregular`; one interrupt in sixteen turns of a loop is allowed. `Steady`: the window has no change over 0.1 % or 1 nA.
+- **Memory** does not depend on the program: 100 slices of 56 bytes and 16 periods of 40 per meter, at most `Limits::meters` of them.
+- **Several groups on one rail** run one after the other. Each then writes the change of its share into the log, and the kernel adds them up in the order of
+  time. A net that is not fixed is always in one group.
+- **Nothing changes.** Meters write nothing into the trace, and reading one works on a copy: where a run is cut, who reads and when are in no bit of a figure
+  (tested on random circuits). They do count as `Work`. Without them a change costs one comparison.
+- **Not known** is said, not shown as 0: what a board uses itself (`Power::unknown`), a voltage that nothing holds (`Held::Not`), how two boards share a joined
+  rail. What is lost in the 25 Ω of a pin belongs to the board's own use: a pin gives what leaves it.
+
+*Limits of today:* the edges of a timer at prescaler 1 come at the end of an instruction (D10), and CTC with 0 makes none (F31), so the fastest pins are as exact
+as the chip, not as the meter. Dynamic islands will need the products of their committed steps instead of one product per change.
+
 ## 6. Determinism
 1. The engine has no clock, thread, file or socket. Time and data come from the caller.
 2. `HashMap`, `HashSet`, `Instant`, `SystemTime`, `std::thread` and the float functions of §3.5 are banned by `clippy.toml` in all engine crates; CI greps
@@ -792,7 +820,8 @@ pub struct FrameMark(u64);                             // the number k of a view
 **What exists** (`src/simulation.rs`; the listing above is the design): `new` (takes `Options`, which holds the limits, and returns `Notice`s; `Circuit` has no
 `stores`), `run_until`, `control`, `input`, `input_at`, `recording`, `frame`, `probe` with `edges`, `monitor` with `stream` and `serial`, `diagnostics`,
 `trace_hash`, `trace`, `part`, `id_of`, `groups`, `try_clone`. **Readings**, by the names of the project: `pin` (net, volts, how firmly held),
-`pin_amps` (amperes at a pin), `element` (current and ampere-seconds of a `resistor` or `led`). **Not there:** `view_now`, `store`.
+`pin_amps` (amperes at a pin), `element` (current and ampere-seconds of a `resistor` or `led`). **Meters** (§5.6): `start_meters`, `stop_meters`, `meters`,
+`meter`, `curve`, `power`. **Not there:** `view_now`, `store`.
 
 - **Work** counts instructions, events and solver operations, so a budget is reproducible. The host measures its own wall time per call and adjusts the
   budget: 8 ms per call at 60 Hz in a worker, larger on a server.
