@@ -400,18 +400,18 @@ one would have shifted its one-event-per-instruction timing. Since D12 is fixed 
 times and obey the rule of visibility.
 
 **Known differences from the chip**, found while reading and running the original. Each becomes a fix *after* the port is equal, one commit each, with a
-test from the datasheet. **Fixed: D6, D9, D12 to D17. Open: D1 to D5, D7, D8, D10, D11.**
+test from the datasheet. **Fixed: D6, D9, D12 to D17. Open: D1 to D3, D5, D7, D10, D11, and D4 but for the free running ADC. D8: see there.**
 
 | | avr8js | Consequence |
 |---|---|---|
 | D1 | `SLEEP` does nothing; the instruction after `SEI` is not protected | low-power sketches; both must land together |
 | D2 | watchdog reset restores SP and PC only; I/O registers keep their values | sketches that restart themselves |
 | D3 | I²C and SPI have master mode only | two boards cannot talk; needed for §7 |
-| D4 | no input capture, no ADC auto trigger, no analog comparator | some libraries |
+| D4 | no input capture, no ADC auto trigger, no analog comparator | some libraries. The free running mode of the ADC is **done**, as `oracle/patches/D18-*` does in avr8js; its other triggers start nothing and are told (`AdcNotSimulated`) |
 | D5 | `FMULSU` sets Z inverted (`0xffff & R ? 2 : 0`) | rare, wrong |
 | D6 | a timer clocked from T0/T1 whose own output drives that pin recursed until the stack overflowed | **fixed** in the port: the edges wait in a bounded queue (`ClockEdge` in `gpio.rs`); `self_clock` in `tests/fuzz` runs it |
 | D7 | interrupt entry costs 2 cycles, the datasheet says at least 4 | timing |
-| D8 | the ADC reads at the start of a conversion, the chip samples 1.5 ADC clocks later (13.5 for the first) | ripple is sampled at the wrong phase |
+| D8 | the ADC reads at the start of a conversion, the chip samples 1.5 ADC clocks later (13.5 for the first) | ripple is sampled at the wrong phase. `channel_values` are still read as avr8js does; `Adc::sample_at` gives the right cycle, for a host that answers then |
 | D9 | UDR has no buffer: "empty" comes when the byte is out; every write is sent, also with TXEN off | **fixed**, as `oracle/patches/D09-*` does in avr8js; a buffer in front of the shift register, writes while UDRE is clear and with TXEN off ignored, pending bytes finished (DS 19.6, 19.10.1) |
 | D10 | a timer edge is stamped with the end of the instruction | up to 3 cycles of jitter at prescaler 1 |
 | D11 | an output that is shorted still reads its own value | conflicts invisible to the sketch |
@@ -423,7 +423,7 @@ test from the datasheet. **Fixed: D6, D9, D12 to D17. Open: D1 to D5, D7, D8, D1
 | D17 | a compare value written in a PWM mode was never used after a change to CTC or normal mode | **fixed**, as `oracle/patches/D17-*` does in avr8js (DS 14.5) |
 
 **Found later by a review against the data sheets, and open.** avr8js does the same wherever this was looked up (all of F1 to F23; later ones where found).
-Each has an ignored test in `crates/eon-prova-avr/tests/review.rs` that fails on purpose (F18 to F22 and F24 are fixed, as D9 and D13 to D17).
+Each has an ignored test in `crates/eon-prova-avr/tests/review.rs` that fails on purpose (F18 to F22 and F24 are fixed, as D9 and D13 to D17; F5 to F7 as `oracle/patches/D18-*` does in avr8js).
 
 | | What happens | Ignored test |
 |---|---|---|
@@ -485,6 +485,7 @@ Each has an ignored test in `crates/eon-prova-avr/tests/review.rs` that fails on
 | F62 | the handler clears the USI flags | `serving_the_usi_overflow_interrupt_leaves_its_flag` |
 | F63 | `USIDC` looks at `PB7` | `usidc_shows_that_somebody_holds_the_data_line` |
 | F64 | first values of `TWCR`, `TWDR`, `TWAR` | `registers_begin_with_their_initial_values` |
+| F65 | a one written to `ADIF` does not clear it, a zero does | `writing_a_one_to_adif_clears_it` |
 
 **Order within one cycle.** Events due in the same cycle run timers first, by number, then the others, newest first. On an ATtiny85 `OC0B` and `OC1A`
 can both drive `PB1` in one cycle, and this order leaves another last level than avr8js' order: 23 of 4000 random register-write runs differ, all on the

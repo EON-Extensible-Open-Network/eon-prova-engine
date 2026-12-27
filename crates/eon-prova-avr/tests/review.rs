@@ -28,6 +28,7 @@ const PRR: u16 = 0x64;
 
 const ADCL: u16 = 0x78;
 const ADCSRA: u16 = 0x7a;
+const ADCSRB: u16 = 0x7b;
 const ADMUX: u16 = 0x7c;
 
 const UCSRA: u16 = 0xc0;
@@ -126,7 +127,6 @@ fn an_eeprom_write_takes_as_long_at_8_mhz() {
 /// DS 23.9.2, ADSC: "ADSC will read as one as long as a conversion is in progress. [...] Writing zero to this
 /// bit has no effect."
 #[test]
-#[ignore = "F5: known deviation, task L"]
 fn a_conversion_cannot_be_taken_back() {
     let mut avr = chip();
     avr.write_data(ADCSRA, 0xc7);
@@ -137,7 +137,6 @@ fn a_conversion_cannot_be_taken_back() {
 
 /// DS 23.9.2, ADEN: "Turning the ADC off while a conversion is in progress, will terminate this conversion."
 #[test]
-#[ignore = "F6: known deviation, task L"]
 fn switching_the_adc_off_ends_the_conversion() {
     let mut avr = chip();
     avr.write_data(ADCSRA, 0xc7);
@@ -149,7 +148,6 @@ fn switching_the_adc_off_ends_the_conversion() {
 
 /// DS 23.9.3: "When ADCL is read, the ADC data register is not updated until ADCH is read."
 #[test]
-#[ignore = "F7: known deviation, task L"]
 fn reading_adcl_holds_the_result_until_adch_is_read() {
     let mut avr = chip();
     avr.write_data(ADMUX, 0x40);
@@ -1157,4 +1155,62 @@ fn registers_begin_with_their_initial_values() {
     let registers = [TWCR, TWDR, 0xba, 0xc2]; // the last two are TWAR and UCSR0C
     let values = registers.map(|register| avr.read_data(register));
     assert_eq!(values, [0, 0xff, 0xfe, 0x06]);
+}
+
+/// DS 23.4, figures 23-4 to 23-7: a conversion holds its input 1.5 steps of the ADC clock after its start and
+/// ends after 13; the first one after switching on after 13.5 and 25. In the free running mode the next one
+/// starts where the last one ends, also when a long instruction hides that cycle.
+#[test]
+fn a_conversion_holds_its_input_and_ends_when_the_datasheet_says_so() {
+    for (prescaler, steps) in [(1, 2_u64), (4, 16), (7, 128)] {
+        let mut avr = chip();
+        let start = avr.cpu.cycles;
+        avr.write_data(ADCSRA, 0xe0 | prescaler); // ADEN, ADSC, ADATE
+        let sample = |avr: &Avr| avr.adc.as_ref().unwrap().sample_at();
+        let (mut begin, mut held, mut length) = (start, 27 * steps / 2, 25 * steps);
+        for _ in 0..50 {
+            assert_eq!(sample(&avr), Some(begin + held));
+            begin += length;
+            (held, length) = (3 * steps / 2, 13 * steps);
+            while sample(&avr) != Some(begin + held) {
+                assert!(
+                    avr.cpu.cycles < begin + 8,
+                    "{steps} steps: it did not start again"
+                );
+                avr.cpu.take_outputs(&mut Vec::new());
+                avr.run(avr.cpu.cycles + 1);
+            }
+            assert!(avr.cpu.cycles >= begin, "{steps} steps: too early");
+            assert_eq!(data(&avr, ADCSRA) & 0x50, 0x50); // ADSC stays, ADIF is set
+        }
+        avr.write_data(ADCSRA, 0x80 | prescaler); // no ADATE: the running one is the last
+        run(&mut avr, 13 * steps + 8);
+        assert_eq!((sample(&avr), data(&avr, ADCSRA) & 0x40), (None, 0));
+    }
+}
+
+/// DS 23.9.4, ADTS: other events than the end of a conversion can start one. They do not here, and it is said.
+#[test]
+fn another_trigger_of_the_adc_is_told_and_starts_nothing() {
+    for (first, second) in [((ADCSRB, 3), (ADCSRA, 0xa7)), ((ADCSRA, 0xa7), (ADCSRB, 3))] {
+        let mut avr = chip();
+        avr.write_data(first.0, first.1);
+        assert_eq!(avr.cpu.outputs(), []);
+        avr.write_data(second.0, second.1);
+        let signals: Vec<_> = avr.cpu.outputs().iter().map(|o| o.signal).collect();
+        assert_eq!(signals, [Signal::AdcTrigger(3)]);
+        assert_eq!(avr.adc.as_ref().unwrap().sample_at(), None);
+    }
+}
+
+/// DS 23.9.2, ADIF: "Alternatively, ADIF is cleared by writing a logical one to the flag."
+#[test]
+#[ignore = "F65: known deviation"]
+fn writing_a_one_to_adif_clears_it() {
+    let mut avr = chip();
+    avr.write_data(ADCSRA, 0xc7);
+    run(&mut avr, 5000);
+    assert_eq!(data(&avr, ADCSRA) & 0x10, 0x10);
+    avr.write_data(ADCSRA, 0xd7);
+    assert_eq!(data(&avr, ADCSRA) & 0x10, 0);
 }

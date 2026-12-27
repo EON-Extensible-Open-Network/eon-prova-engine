@@ -362,9 +362,14 @@ impl Avr {
                 let twi = self.twis.get_mut(usize::from(twi));
                 return twi.is_some_and(|twi| twi.begin(cpu, control, status, data));
             }
-            Event::AdcDone(result) => {
+            Event::AdcDone { result, .. } => {
                 if let Some(adc) = &mut self.adc {
                     adc.complete(cpu, result);
+                }
+            }
+            Event::AdcOff => {
+                if let Some(adc) = &mut self.adc {
+                    adc.complete(cpu, 0);
                 }
             }
             Event::EepromDisarm => {

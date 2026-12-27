@@ -398,6 +398,10 @@ impl Atmega328p {
                         out,
                     );
                 }
+                Signal::AdcTrigger(_) => {
+                    let code = Diagnostic::ADC_NOT_SIMULATED;
+                    self.tell(TOLD_ADC, at, code, vec![], vec![], out);
+                }
                 Signal::SpiStarted { .. } => {
                     let code = Diagnostic::SPI_NOT_SIMULATED;
                     self.tell(TOLD_SPI, at, code, SPI_PINS.into(), vec![], out);

@@ -38,6 +38,7 @@ pub(crate) enum WriteHook {
     Twi(u8),
     Usi(UsiRegister),
     Adc,
+    AdcB,
     Eeprom,
     Clock,
     Watchdog,
@@ -49,6 +50,7 @@ pub(crate) enum ReadHook {
     TimerCounter(u8),
     TinyTimerCounter,
     UsartData(u8),
+    AdcData,
 }
 
 #[derive(Clone)]
@@ -181,6 +183,9 @@ impl Hooks {
 
     pub fn adc(&mut self, config: &AdcConfig) {
         self.on_write(config.adcsra, WriteHook::Adc);
+        self.on_write(config.adcsrb, WriteHook::AdcB);
+        self.on_read(config.adcl, ReadHook::AdcData);
+        self.on_read(config.adch, ReadHook::AdcData);
     }
 
     pub fn eeprom(&mut self, config: &EepromConfig) {
@@ -211,6 +216,10 @@ impl Avr {
             },
             ReadHook::UsartData(i) => match self.usarts.get_mut(usize::from(i)) {
                 Some(usart) => usart.read_data(cpu),
+                None => 0,
+            },
+            ReadHook::AdcData => match &mut self.adc {
+                Some(adc) => adc.read(cpu, address),
                 None => 0,
             },
             ReadHook::None => cpu.data[usize::from(address)],
@@ -280,6 +289,11 @@ impl Avr {
             WriteHook::Adc => {
                 if let Some(adc) = &mut self.adc {
                     adc.write(cpu, value);
+                }
+            }
+            WriteHook::AdcB => {
+                if let Some(adc) = &mut self.adc {
+                    adc.write_b(cpu, value);
                 }
             }
             WriteHook::Eeprom => {

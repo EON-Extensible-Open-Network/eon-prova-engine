@@ -89,7 +89,8 @@ Only what the core ships; nothing is copied into this repository.
   (`node_modules` is never written; a patch that does not fit exactly stops the
   run). `D12`: `tick()` fires every due clock event, not at most one. `D9` and
   `D13` to `D16`: the serial port as in the datasheet; `D17`: a compare value
-  and a change of timer mode (design 4.3).
+  and a change of timer mode; `D18`: a running ADC conversion and the free
+  running mode (design 4.3).
 
 `eon-prova-avr` has the corrections too, so its tests compare it with `patched`.
 What differs between the two, run side by side to the same cycle (`node variants.mjs`):

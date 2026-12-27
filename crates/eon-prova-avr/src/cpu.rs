@@ -43,7 +43,13 @@ pub enum Event {
         data: u8,
     },
     /// A conversion is over and has given this.
-    AdcDone(u16),
+    AdcDone {
+        result: u16,
+        /// Which conversion it is: one that was cut short by [`Event::AdcOff`] is still under way here.
+        turn: u8,
+    },
+    /// The end of a conversion that was started while the converter was switched off.
+    AdcOff,
     /// The EEPROM can no longer be written.
     EepromDisarm,
     /// The EEPROM has been written.

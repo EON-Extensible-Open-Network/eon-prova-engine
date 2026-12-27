@@ -289,7 +289,10 @@ fn hear(avr: &mut Avr, said: &mut Said) {
             }
             Signal::WatchdogReset => mix(&[12]),
             // BadOpcode is new and not in the recorded hashes.
-            Signal::BadOpcode { .. } | Signal::ClockPrescaler(_) | Signal::Host(_) => {}
+            Signal::BadOpcode { .. }
+            | Signal::ClockPrescaler(_)
+            | Signal::AdcTrigger(_)
+            | Signal::Host(_) => {}
         }
     }
 }

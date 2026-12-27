@@ -29,6 +29,8 @@ pub enum Signal {
     Twi { twi: u8, action: TwiAction },
     /// A conversion begins. [`crate::Adc::answer`] can set its result until it is done.
     AdcStarted(AdcInput),
+    /// ADATE and ADTS want this event to start conversions. Only the free running mode does.
+    AdcTrigger(u8),
     /// The clock is divided by another number.
     ClockPrescaler(u16),
     /// The first word executed that is no instruction of the chip, at this byte address of the flash.

@@ -1,0 +1,115 @@
+D18 (docs/architecture.md, section 4.3: F5, F6, F7 and a part of D4): of a
+running conversion, writing ADSC = 0 took back the bit, ADEN = 0 did not end it,
+a result replaced the one a program had read half of. ADATE did nothing;
+with ADTS = 0 the next conversion starts when one ends, each 13 steps of the ADC
+clock long (ATmega328P datasheet 23.4, 23.9.2, 23.9.3).
+
+Applies to avr8js 0.21.1, dist/cjs, on a copy under oracle/build/, after the patches with lower numbers.
+
+SPDX-License-Identifier: MIT
+SPDX-FileCopyrightText: Uri Shaked and contributors (context lines)
+SPDX-FileCopyrightText: 2026 EON contributors
+--- a/cjs/peripherals/adc.js
++++ b/cjs/peripherals/adc.js
+@@ -111,7 +111,18 @@
+             }
+             const rawValue = (voltage / this.referenceVoltage) * 1024;
+             const result = Math.min(Math.max(Math.floor(rawValue), 0), 1023);
+-            this.cpu.addClockEvent(() => this.completeADCRead(result), this.sampleCycles);
++            // From the end of the last conversion in the free running mode, not from now.
++            this.doneAt = this.startAt + this.sampleCycles;
++            this.running = this.cpu.addClockEvent(() => this.completeADCRead(result), this.doneAt - this.cpu.cycles);
++        };
++        this.locked = false;
++        cpu.readHooks[config.ADCL] = () => {
++            this.locked = true;
++            return cpu.data[config.ADCL];
++        };
++        cpu.readHooks[config.ADCH] = () => {
++            this.locked = false;
++            return cpu.data[config.ADCH];
+         };
+         this.converting = false;
+         this.conversionCycles = 25;
+@@ -124,44 +135,63 @@
+             enableMask: ADIE,
+         };
+         cpu.writeHooks[config.ADCSRA] = (value, oldValue) => {
+-            var _a;
+             if (value & ADEN && !(oldValue & ADEN)) {
+                 this.conversionCycles = 25;
+             }
++            if (this.converting) {
++                if (value & ADEN) {
++                    value |= ADSC;
++                }
++                else {
++                    cpu.clearClockEvent(this.running);
++                    this.converting = false;
++                    value &= ~ADSC;
++                }
++            }
+             cpu.data[config.ADCSRA] = value;
+             cpu.updateInterruptEnable(this.ADC, value);
+             if (!this.converting && value & ADSC) {
+                 if (!(value & ADEN)) {
+                     // Special case: reading while the ADC is not enabled should return 0
++                    this.doneAt = cpu.cycles + this.sampleCycles;
+                     this.cpu.addClockEvent(() => this.completeADCRead(0), this.sampleCycles);
+                     return true;
+                 }
+-                let channel = this.cpu.data[this.config.ADMUX] & MUX_MASK;
+-                if (cpu.data[config.ADCSRB] & MUX5) {
+-                    channel |= 0x20;
+-                }
+-                channel &= config.muxInputMask;
+-                const muxInput = (_a = config.muxChannels[channel]) !== null && _a !== void 0 ? _a : fallbackMuxInput;
+-                this.converting = true;
+-                this.onADCRead(muxInput);
+-                return true; // don't update
++                this.start(cpu.cycles);
+             }
++            return true; // don't update
+         };
+     }
++    start(at) {
++        var _a;
++        const { cpu, config } = this;
++        let channel = cpu.data[config.ADMUX] & MUX_MASK;
++        if (cpu.data[config.ADCSRB] & MUX5) {
++            channel |= 0x20;
++        }
++        channel &= config.muxInputMask;
++        const muxInput = (_a = config.muxChannels[channel]) !== null && _a !== void 0 ? _a : fallbackMuxInput;
++        this.converting = true;
++        this.startAt = at;
++        this.onADCRead(muxInput);
++    }
+     completeADCRead(value) {
+-        const { ADCL, ADCH, ADMUX, ADCSRA } = this.config;
++        const { ADCL, ADCH, ADMUX, ADCSRA, ADCSRB } = this.config;
+         this.converting = false;
+         this.conversionCycles = 13;
+-        if (this.cpu.data[ADMUX] & ADLAR) {
+-            this.cpu.data[ADCL] = (value << 6) & 0xff;
+-            this.cpu.data[ADCH] = value >> 2;
++        if (!this.locked) {
++            const result = this.cpu.data[ADMUX] & ADLAR ? value << 6 : value;
++            this.cpu.data[ADCL] = result & 0xff;
++            this.cpu.data[ADCH] = result >> 8;
++        }
++        this.cpu.setInterruptFlag(this.ADC);
++        const auto = ADEN | 0x20; // ADATE
++        if ((this.cpu.data[ADCSRA] & auto) === auto && !(this.cpu.data[ADCSRB] & 7)) {
++            this.start(this.doneAt);
+         }
+         else {
+-            this.cpu.data[ADCL] = value & 0xff;
+-            this.cpu.data[ADCH] = (value >> 8) & 0x3;
++            this.cpu.data[ADCSRA] &= ~ADSC;
+         }
+-        this.cpu.data[ADCSRA] &= ~ADSC;
+-        this.cpu.setInterruptFlag(this.ADC);
+     }
+     get prescaler() {
+         const { ADCSRA } = this.config;

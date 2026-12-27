@@ -50,3 +50,5 @@ file into `tools/check.sh` and `clippy.toml`, and cover every crate;
 - The data register empty interrupt is a level: serving it leaves UDRE (D16).
 - UDR has a buffer in front of the shift register: bytes in a row have no gap; writes to a full or disabled transmitter are ignored (D9).
 - A compare value written in a PWM mode counts after a change to CTC or normal mode (D17).
+- ADC: the free running mode; a running conversion cannot be taken back, ends when the converter is switched off,
+  and does not replace a result of which half has been read (D4 in part, F5, F6, F7).

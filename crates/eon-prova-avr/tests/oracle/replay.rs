@@ -187,6 +187,7 @@ impl<'a> Replay<'a> {
                 Signal::BadOpcode { .. }
                 | Signal::SerialConfig { .. }
                 | Signal::ClockPrescaler(_)
+                | Signal::AdcTrigger(_)
                 | Signal::Host(_) => {
                     continue;
                 }
