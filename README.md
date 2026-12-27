@@ -11,7 +11,7 @@ to WebAssembly, a browser. How it is put together:
 [docs/architecture.md](docs/architecture.md).
 
 **Status: pre-alpha.** It runs compiled Arduino Uno programs: digital pins, timers, PWM, the
-serial port, analogRead, two boards joined by wires, and resistors, LEDs, push buttons,
+serial port, analogRead, two boards joined by wires, and resistors, LEDs, RGB LEDs, push buttons,
 slide switches,
 potentiometers and breadboards with static voltages and currents. Every part has limits that a project can change (power,
 current, reverse voltage); passing one gives a warning, and nothing breaks. On 27 programs (26 Arduino sketches and one hand-written) the emulated

@@ -639,7 +639,8 @@ gives its card. `resistor`, `led`, the three breadboards (columns of five and fo
 columns, estimated), `potentiometer` and `slide-potentiometer` (`GND`, `SIG`, `VCC`; two resistors, 1 ohm left at each
 end, linear, moved by the control `position`), `pushbutton-6mm` and `pushbutton` (legs `1.l`, `1.r`, `2.l`, `2.r`; 0.1 ohm when closed, one
 nanosecond after the control `pressed` changes; no bounce, whatever the attribute `bounce` says), `slide-switch` (`1`,
-`2` the common one, `3`; attribute `position` `left` or `right`, control `position` 0 or 1; both contacts open for 1 ms, estimated, when it moves)
+`2` the common one, `3`; attribute `position` `left` or `right`, control `position` 0 or 1; both contacts open for 1 ms, estimated, when it moves), `rgb-led` (`R`, `G`, `B`, `COM`; attribute `common` `anode` or `cathode`; elements 0, 1, 2 are red,
+green, blue, each the junction of an `led`)
 and `unsupported` are there.
 `arduino-uno-r3` has a card too: what of its ADC is simplified. An Uno's pins also answer to
 `D0` to `D13`, `GND`, `SDA` and `SCL`; the circuit has only the main names.
@@ -652,6 +653,7 @@ finite number above 0, anything else a `LoadError::Attribute`. Nothing breaks wh
 |---|---|---|---|
 | `max_watts` | resistor; potentiometer, slide-potentiometer (the whole track) | 0.25 W; 0.1 W | the kernel, mean between two view closings: `PartOverPower` |
 | `max_amps` | led | 0.02 A | the kernel, the same mean: `LedOverCurrent` |
+| `max_amps`, `max_reverse_volts` | rgb-led (each colour) | 0.02 A, 4 V | as for led; the pins of the warning tell the colour |
 | `max_reverse_volts` | led | 4 V | the kernel, when an island is solved: `ReversedPart` |
 | `max_amps` | pushbutton, pushbutton-6mm | 0.05 A | the kernel, mean of the size of the current: `PartOverCurrent` |
 | `max_amps` | slide-switch (each contact) | 0.3 A | the kernel, mean of the size of the current: `PartOverCurrent` |
@@ -677,6 +679,7 @@ timers and 32 controls; parts that are only metal and elements have no such limi
 | Part | Elements | Behaviour |
 |---|---|---|
 | LED | diode | none; its light is an `Integral` view of its current (§9) |
+| RGB LED | three diodes | none; an `Integral` view of each current |
 | potentiometer | two resistors, `VCC`–`SIG` and `SIG`–`GND` | changes both when `position` changes |
 | button | switch; `joins` for its paired legs | moves the switch when `pressed` changes; later bounce: seeded edges after a press |
 | servo | supply load | pulse width on the signal pin → target; the horn moves at its rated speed |

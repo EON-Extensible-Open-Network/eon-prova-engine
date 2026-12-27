@@ -178,7 +178,10 @@ fn with_small(random: &mut Random, circuit: &mut Circuit) {
             &'static [&'static str],
             &'static [&'static str],
         );
-        const KINDS: [Small; 1] = [("slide-switch", &["1", "2", "3"], &["position", "bounce"])];
+        const KINDS: [Small; 2] = [
+            ("slide-switch", &["1", "2", "3"], &["position", "bounce"]),
+            ("rgb-led", &["R", "G", "B", "COM"], &["common"]),
+        ];
         let (kind, pins, attributes) = random.pick(&KINDS);
         let mut part = PartSpec::new(name, kind);
         while random.one_in(10) {

@@ -21,6 +21,7 @@ mod meters;
 mod parts;
 mod potentiometer;
 mod programs;
+mod rgb_led;
 mod same;
 mod slide_switch;
 mod uart;

@@ -10,7 +10,7 @@ use crate::kernel::{Conductor, ElementSpec, Junction};
 use crate::{Builder, LoadError};
 
 /// As a mean between two view closings.
-const AMPS: Limit = Limit {
+pub(super) const AMPS: Limit = Limit {
     attribute: "max_amps",
     default: 0.02,
     unit: "A",
@@ -18,7 +18,7 @@ const AMPS: Limit = Limit {
 };
 /// Below the rated 5 V, so that a pin of 5 V is found, and above what a second LED the other way round can hold
 /// it to.
-const REVERSE: Limit = Limit {
+pub(super) const REVERSE: Limit = Limit {
     attribute: "max_reverse_volts",
     default: 4.0,
     unit: "V",
@@ -75,6 +75,23 @@ fn junction_of(text: &str) -> (&'static str, bool) {
     (near, false)
 }
 
+/// The junction of a colour that has one of its own; any other word is red.
+pub(super) fn junction(color: &str) -> Junction {
+    // The junction current that leaves 20 mA * Rs less than the forward voltage, at 20 mA.
+    let saturation = match color {
+        "yellow" => 4.8476e-18,
+        "green" => 7.0143e-19,
+        "blue" | "white" => 1.3478e-25,
+        _ => 3.3502e-17,
+    };
+    Junction {
+        saturation,
+        emission: EMISSION,
+        ohms: OHMS,
+        breakdown: None,
+    }
+}
+
 pub(crate) fn build(part: &mut Builder<'_>) -> Result<(), LoadError> {
     let given = part.text("color", "red")?;
     let (color, own) = junction_of(given);
@@ -83,19 +100,7 @@ pub(crate) fn build(part: &mut Builder<'_>) -> Result<(), LoadError> {
     }
     // Only changes how it is drawn.
     part.text("light_color", "")?;
-    // The junction current that leaves 20 mA * Rs less than the forward voltage, at 20 mA.
-    let saturation = match color {
-        "yellow" => 4.8476e-18,
-        "green" => 7.0143e-19,
-        "blue" | "white" => 1.3478e-25,
-        _ => 3.3502e-17,
-    };
-    let junction = Junction {
-        saturation,
-        emission: EMISSION,
-        ohms: OHMS,
-        breakdown: None,
-    };
+    let junction = junction(color);
     let element = ElementSpec {
         most_amps: Some(part.limit(&AMPS)?),
         most_reverse: Some(part.limit(&REVERSE)?),

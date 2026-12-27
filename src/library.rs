@@ -6,7 +6,7 @@
 use crate::atmega328p::{Atmega328p, EEPROM_BYTES, FLASH_BYTES};
 use crate::noise::Noise;
 use crate::parts::{
-    breadboard, button, led, potentiometer, resistor, slide_switch, Limit, PIN_AMPS,
+    breadboard, button, led, potentiometer, resistor, rgb_led, slide_switch, Limit, PIN_AMPS,
 };
 use crate::{uno, AttrValue, LoadError, Notice, PartSpec, ProgramProblem};
 use eon_prova_firmware::{Image, Target};
@@ -24,7 +24,7 @@ pub struct PartLibrary {
 }
 
 impl PartLibrary {
-    /// What comes with the engine: `arduino-uno-r3`, `atmega328p`, `resistor`, `led`, `pushbutton-6mm`,
+    /// What comes with the engine: `arduino-uno-r3`, `atmega328p`, `resistor`, `led`, `rgb-led`, `pushbutton-6mm`,
     /// `pushbutton`, `slide-switch`, `potentiometer`, `slide-potentiometer`, `breadboard-half`, `breadboard-full` and `breadboard-mini`.
     pub fn standard() -> PartLibrary {
         let mut library = PartLibrary::default();
@@ -32,6 +32,7 @@ impl PartLibrary {
         library.add("atmega328p", |chip| chip.add_atmega328p(""));
         library.add("resistor", resistor::build);
         library.add("led", led::build);
+        library.add("rgb-led", rgb_led::build);
         library.add("pushbutton-6mm", button::build);
         library.add("pushbutton", button::build);
         library.add("slide-switch", slide_switch::build);

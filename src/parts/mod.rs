@@ -10,6 +10,7 @@ pub(crate) mod button;
 pub(crate) mod led;
 pub(crate) mod potentiometer;
 pub(crate) mod resistor;
+pub(crate) mod rgb_led;
 pub(crate) mod slide_switch;
 mod uno;
 
@@ -60,6 +61,7 @@ pub fn model_card(kind: &str) -> Option<&'static ModelCard> {
         "potentiometer" | "slide-potentiometer" => Some(&potentiometer::CARD),
         "resistor" => Some(&resistor::CARD),
         "led" => Some(&led::CARD),
+        "rgb-led" => Some(&rgb_led::CARD),
         "pushbutton" | "pushbutton-6mm" => Some(&button::CARD),
         "slide-switch" => Some(&slide_switch::CARD),
         "breadboard-half" => Some(&breadboard::HALF_CARD),
@@ -96,6 +98,7 @@ mod tests {
             "slide-potentiometer",
             "resistor",
             "led",
+            "rgb-led",
             "pushbutton",
             "pushbutton-6mm",
             "slide-switch",

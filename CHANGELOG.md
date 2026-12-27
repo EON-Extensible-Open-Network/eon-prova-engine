@@ -32,6 +32,7 @@ file into `tools/check.sh` and `clippy.toml`, and cover every crate;
   and an LED over 20 mA are reported.
 - The parts `pushbutton-6mm` and `pushbutton`: a switch of 0.1 ohm that the control `pressed`
   closes. No contact bounce yet.
+- The part `rgb-led`: three junctions like those of `led` with a common anode or cathode.
 - The part `slide-switch`: two contacts that break before they make (1 ms), the attribute and control `position`,
   and 0.3 A as its limit.
 - The parts `potentiometer` and `slide-potentiometer`: two resistors, 1 ohm left at each end, and a control `position`
