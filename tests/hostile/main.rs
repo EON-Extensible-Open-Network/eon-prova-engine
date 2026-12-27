@@ -79,6 +79,72 @@ fn talker(random: &mut Random, length: usize) -> Vec<u16> {
     words
 }
 
+/// A program that starts conversions with anything in the registers of the ADC, between random instructions.
+fn converter(random: &mut Random, length: usize) -> Vec<u16> {
+    const SEI: u16 = 0x9478;
+    let mut words = vec![0x940c, 0x34]; // to the word behind the vectors
+    words.resize(0x34, 0x9518); // reti
+    if random.one_in(2) {
+        words.push(SEI);
+    }
+    let start = words.len();
+    // ADMUX, ADCSRB, DIDR0 and ADCSRA, which switches on and mostly starts.
+    let adcsra = random.byte() | 0x80 | if random.one_in(8) { 0 } else { 0x40 };
+    for (register, value) in [(0x7c, random.byte()), (0x7b, random.byte()), (0x7a, adcsra)] {
+        let value = u16::from(value);
+        words.extend([0xe000 | (value & 0xf0) << 4 | value & 0xf, 0x9300, register]);
+    }
+    words.extend(program::valid(random, &REGISTERS, length));
+    words.push(0xc000 | (start.wrapping_sub(words.len() + 1) & 0xfff) as u16); // rjmp start
+    words
+}
+
+/// Potentiometers on the analog pins and AREF of the boards, and programs that convert. Streams of their
+/// own, like those of `with_parts`.
+fn with_analog(random: &mut Random, circuit: &mut Circuit) {
+    const WIPERS: [&str; 7] = ["A0", "A1", "A2", "A3", "A4", "A5", "AREF"];
+    for (_, image) in &mut circuit.programs {
+        if !random.one_in(4) {
+            let length = 1 + random.below(20) as usize;
+            image.segments = vec![Segment {
+                address: 0,
+                bytes: bytes(&converter(random, length)),
+            }];
+        }
+    }
+    let boards: Vec<String> = circuit
+        .parts
+        .iter()
+        .filter(|p| p.kind == "arduino-uno-r3")
+        .map(|p| p.id.clone())
+        .collect();
+    for name in ["x", "y"] {
+        let kind = random.pick(&["potentiometer", "slide-potentiometer"]);
+        let mut part = PartSpec::new(name, kind);
+        if random.one_in(4) {
+            part = part.with(random.pick(&["ohms", "position"]), number(random));
+        }
+        circuit.parts.push(part);
+        if boards.is_empty() {
+            continue;
+        }
+        let board = &boards[random.below(boards.len() as u64) as usize];
+        let wiper = random.pick(&WIPERS);
+        for (pin, header) in [("SIG", wiper), ("VCC", "5V"), ("GND", "GND.1")] {
+            // Now and then an end or the wiper stays open, or goes anywhere.
+            let header = if random.one_in(10) {
+                random.pick(&BOARD_PINS)
+            } else {
+                header
+            };
+            if !random.one_in(10) {
+                let wire = (PinRef::new(name, pin), PinRef::new(board, header));
+                circuit.connections.push(wire);
+            }
+        }
+    }
+}
+
 /// Mostly programs that set up the chip and run, sometimes words that mean nothing, a file with anything in
 /// it, or an image that no file reader would give.
 fn image(random: &mut Random) -> Image {
@@ -295,6 +361,24 @@ fn act(random: &mut Random, simulation: &mut Simulation) {
     }
 }
 
+/// Moves the potentiometers, where there are any.
+fn turn(seed: u64, simulation: &mut Simulation) {
+    let mut random = Random(seed ^ 0x907);
+    for name in ["x", "y"] {
+        let Some(control) = simulation.control(name, "position") else {
+            continue;
+        };
+        let value = match random.below(4) {
+            0 => number(&mut random),
+            _ => random.below(1001) as f64 / 1000.0,
+        };
+        match simulation.input(control, ControlValue::Number(value)) {
+            Ok(_) | Err(InputError::Number) => {}
+            Err(error) => panic!("{error:?}"),
+        }
+    }
+}
+
 /// The same person does the same things at the same times; `slices` cuts the way between them.
 fn run(seed: u64, simulation: &mut Simulation, slices: bool) -> Outcome {
     let mut person = Random(seed ^ 0x5eed);
@@ -324,6 +408,7 @@ fn run(seed: u64, simulation: &mut Simulation, slices: bool) -> Outcome {
             }
         }
         act(&mut person, simulation);
+        turn(seed ^ part << 32, simulation);
     }
     let end = SimTime::from_ps(END.ps() + 1_000_000);
     while simulation.run_until(end, Work::new(1 << 40)) != RunStatus::Reached {
@@ -344,11 +429,21 @@ fn run(seed: u64, simulation: &mut Simulation, slices: bool) -> Outcome {
 }
 
 /// Why a circuit was refused, or that it ran.
-fn case(seed: u64, parts: bool) -> &'static str {
+/// What is added to the boards of a seed.
+#[derive(Clone, Copy, PartialEq)]
+enum Added {
+    Nothing,
+    Parts,
+    Analog,
+}
+
+fn case(seed: u64, added: Added) -> &'static str {
     let mut random = Random(seed);
     let mut circuit = circuit(&mut random);
-    if parts {
-        with_parts(&mut Random(seed ^ 0xe1e), &mut circuit);
+    match added {
+        Added::Nothing => {}
+        Added::Parts => with_parts(&mut Random(seed ^ 0xe1e), &mut circuit),
+        Added::Analog => with_analog(&mut Random(seed ^ 0xadc), &mut circuit),
     }
     let options = Options {
         limits: Limits {
@@ -402,21 +497,26 @@ fn setting(name: &str) -> Option<u64> {
 
 #[test]
 fn nothing_breaks_the_engine() {
-    seeds(false);
+    seeds(Added::Nothing);
 }
 
 #[test]
 fn nothing_breaks_the_engine_with_parts_between_the_pins() {
-    seeds(true);
+    seeds(Added::Parts);
 }
 
-fn seeds(parts: bool) {
+#[test]
+fn nothing_breaks_the_engine_while_it_converts() {
+    seeds(Added::Analog);
+}
+
+fn seeds(added: Added) {
     let from = setting("EON_PROVA_HOSTILE_FROM").unwrap_or(0);
     let count = setting("EON_PROVA_HOSTILE").unwrap_or(1_500);
     let mut ends: BTreeMap<&str, u64> = BTreeMap::new();
     let mut failed = Vec::new();
     for seed in from..from + count {
-        match catch_unwind(AssertUnwindSafe(|| case(seed, parts))) {
+        match catch_unwind(AssertUnwindSafe(|| case(seed, added))) {
             Ok(end) => *ends.entry(end).or_default() += 1,
             Err(_) => failed.push(seed),
         }

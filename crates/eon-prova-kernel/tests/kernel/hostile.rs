@@ -136,6 +136,8 @@ struct WildChip {
     next: SimTime,
     /// One in this many actions breaks a rule.
     breaks: usize,
+    /// For what it samples: a stream of its own, so that what it does besides stays what it was.
+    samples: Random,
 }
 
 impl Core for WildChip {
@@ -191,6 +193,13 @@ impl Core for WildChip {
                     },
                 });
             }
+            let random = &mut self.samples;
+            if random.one_in(4) {
+                let at = start.after(wild_span(random));
+                let pin = PinIx(random.below(self.pins.len().max(1)) as u16);
+                let ticket = random.below(3) as u16;
+                out.push(CoreOutput::Sample { at, pin, ticket });
+            }
             if !out.is_empty() {
                 return Stop::Output;
             }
@@ -203,6 +212,10 @@ impl Core for WildChip {
         if self.random.one_in(self.breaks) {
             self.next = at;
         }
+    }
+
+    fn sampled(&mut self, _at: SimTime, _ticket: u16, volts: Option<f64>) {
+        assert!(volts.is_none_or(f64::is_finite), "{volts:?}");
     }
 
     fn boxed_clone(&self) -> Option<Box<dyn Core>> {
@@ -308,6 +321,7 @@ pub fn wild_netlist(random: &mut Random, elements: bool, breaks: [usize; 2]) -> 
             0 => PartSpec::metal(&id, pins, joins),
             1 => {
                 let chip = WildChip {
+                    samples: Random(own.0 ^ 0x5a3),
                     random: own,
                     pins,
                     next: SimTime::from_ps(random.next() % 1_000),
